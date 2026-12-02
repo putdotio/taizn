@@ -80,12 +80,16 @@ export class CommandFailed extends Schema.TaggedError<CommandFailed>()("CommandF
   }
 
   get detail(): string | undefined {
-    return (
-      this.stderr ??
-      causeMessage(this.cause) ??
-      (this.signal === undefined ? undefined : `killed by ${this.signal}`) ??
-      (this.exitCode === undefined ? undefined : `exit code ${this.exitCode}`)
-    );
+    const status =
+      this.signal === undefined
+        ? this.exitCode === undefined
+          ? undefined
+          : `exit code ${this.exitCode}`
+        : `killed by ${this.signal}`;
+
+    const lines = [this.stderr ?? causeMessage(this.cause), status].filter(Boolean);
+
+    return lines.length > 0 ? lines.join("\n") : undefined;
   }
 
   override get message(): string {
