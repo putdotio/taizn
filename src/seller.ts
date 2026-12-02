@@ -535,8 +535,8 @@ export const decodeSellerExtraction = (raw: unknown) =>
     Effect.flatMap((evaluated) =>
       Schema.decodeUnknownEffect(SellerExtraction)(evaluated.result.value),
     ),
-    Effect.mapError(() =>
-      SellerPortalProtocolError.make({ details: "invalid sanitized application result" }),
+    Effect.mapError((cause) =>
+      SellerPortalProtocolError.make({ cause, details: "invalid sanitized application result" }),
     ),
   );
 
