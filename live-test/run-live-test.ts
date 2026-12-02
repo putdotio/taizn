@@ -1,3 +1,4 @@
+import { Match } from "effect";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -190,12 +191,16 @@ function writeFixtureIcon() {
 }
 
 function runTaizn(command: TaiznMode) {
-  const commandArgs =
-    command === "prove"
-      ? ["prove", resolveProofQuery(configTemplatePath)]
-      : command === "doctor"
-        ? ["tv", "doctor", "--json", ...(args.includes("--connect") ? ["--connect"] : [])]
-        : [command];
+  const commandArgs = Match.value(command).pipe(
+    Match.when("prove", () => ["prove", resolveProofQuery(configTemplatePath)]),
+    Match.when("doctor", () => [
+      "tv",
+      "doctor",
+      "--json",
+      ...(args.includes("--connect") ? ["--connect"] : []),
+    ]),
+    Match.orElse(() => [command]),
+  );
 
   const result = spawnSync(process.execPath, [cliPath, ...commandArgs], {
     cwd: appDir,
@@ -204,7 +209,8 @@ function runTaizn(command: TaiznMode) {
       TAIZN_VARIANT: process.env.TAIZN_VARIANT || "development",
     },
     stdio: "inherit",
-    ...(command === "prove" ? { timeout: 120_000, killSignal: "SIGKILL" as const } : {}),
+    killSignal: command === "prove" ? "SIGKILL" : undefined,
+    timeout: command === "prove" ? 120_000 : undefined,
   });
 
   if (result.error) {

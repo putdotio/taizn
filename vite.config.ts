@@ -15,12 +15,9 @@ export default defineConfig({
       {
         files: ["live-test/**"],
         rules: {
-          "anti-slop-effect/prefer-effect-match": "off",
           "anti-slop/no-runtime-typeof": "off",
           "anti-slop/no-unknown-parameters": "off",
           "no-console": "off",
-          "quality/no-conditional-empty-object-spread": "off",
-          "quality/no-known-value-widening": "off",
           "quality/no-unknown-returns": "off",
           "quality/no-unsafe-dictionary-type": "off",
           "typescript/no-unsafe-assignment": "off",
