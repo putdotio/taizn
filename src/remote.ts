@@ -539,7 +539,7 @@ const saveRemoteState = Effect.fn("saveRemoteState")(function* (options: SavedRe
         }),
     ),
   );
-  const tempPath = `${paths.remoteStatePath}.tmp`;
+  const tempPath = `${paths.remoteStatePath}.${process.pid}.tmp`;
   yield* fs
     .remove(tempPath, { force: true })
     .pipe(
@@ -554,14 +554,12 @@ const saveRemoteState = Effect.fn("saveRemoteState")(function* (options: SavedRe
         (cause) => new FileSystemFailure({ cause, operation: "write", path: tempPath }),
       ),
     );
-  yield* fs
-    .rename(tempPath, paths.remoteStatePath)
-    .pipe(
-      Effect.mapError(
-        (cause) =>
-          new FileSystemFailure({ cause, operation: "rename", path: paths.remoteStatePath }),
-      ),
-    );
+  yield* fs.rename(tempPath, paths.remoteStatePath).pipe(
+    Effect.mapError(
+      (cause) => new FileSystemFailure({ cause, operation: "rename", path: paths.remoteStatePath }),
+    ),
+    Effect.onError(() => fs.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+  );
 });
 
 const readRemoteStateDiagnostic = Effect.fn("readRemoteStateDiagnostic")(function* () {
