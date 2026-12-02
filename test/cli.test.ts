@@ -323,6 +323,47 @@ describe("taizn cli", () => {
     }
   });
 
+  it("reports a broken DevTools endpoint as a browser connection failure", async () => {
+    const bodies = [
+      JSON.stringify([
+        { id: "bad-url", type: "page", url: "about:blank", webSocketDebuggerUrl: "not a url" },
+      ]),
+      JSON.stringify([{ type: 1 }]),
+    ];
+
+    for (const body of bodies) {
+      const dir = tempDir("taizn-seller-bad-devtools-");
+
+      const server = createServer((_request, response) => {
+        response.setHeader("content-type", "application/json");
+        response.end(body);
+      });
+
+      await waitForHttpServer(server);
+      const address = server.address();
+
+      if (!address || typeof address === "string") {
+        server.close();
+        throw new Error("Expected DevTools HTTP address.");
+      }
+
+      mkdirSync(join(dir, ".taizn"), { recursive: true });
+      writeFileSync(
+        join(dir, ".taizn/seller.json"),
+        `${JSON.stringify({ port: address.port, schemaVersion: 1 })}\n`,
+      );
+
+      try {
+        const result = await runTaiznInProcess(["seller", "apps", "list", "--json"], dir);
+
+        assert.strictEqual(result.status, 1);
+        assert.strictEqual(JSON.parse(result.stderr).error.type, "SellerBrowserConnectionFailed");
+      } finally {
+        server.close();
+      }
+    }
+  });
+
   it("fails closed when Seller Office leaves a CDP request unanswered", async () => {
     const dir = tempDir("taizn-seller-cdp-timeout-");
     const fixture = await startFakeSellerBrowser(dir, { state: "ready" }, ["Page.navigate"]);

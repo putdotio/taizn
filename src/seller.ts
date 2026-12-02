@@ -520,9 +520,7 @@ const findBrowserPage = Effect.fn("findBrowserPage")(function* (target: string) 
   });
 
   const targets = yield* Schema.decodeUnknownEffect(Schema.Array(CdpTarget))(json).pipe(
-    Effect.mapError((cause) =>
-      SellerPortalProtocolError.make({ cause, details: "invalid DevTools target list" }),
-    ),
+    Effect.mapError(connectionFailed),
   );
 
   const pages = targets.filter((candidate) => candidate.type === "page");
@@ -553,29 +551,39 @@ const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
   const connectionFailed = (cause: unknown) =>
     SellerBrowserConnectionFailed.make({ cause, target });
 
+  let socketError: Error | undefined;
+
   const socket = yield* Effect.acquireRelease(
-    Effect.callback<WebSocket, SellerBrowserConnectionFailed>((resume) => {
-      const socket = new WebSocket(url, { handshakeTimeout: SELLER_TIMEOUT_MS });
+    Effect.try({
+      try: () => new WebSocket(url, { handshakeTimeout: SELLER_TIMEOUT_MS }),
+      catch: connectionFailed,
+    }).pipe(
+      Effect.flatMap((socket) =>
+        Effect.callback<WebSocket, SellerBrowserConnectionFailed>((resume) => {
+          const onOpen = () => {
+            socket.off("error", onError);
+            socket.on("error", (cause) => {
+              socketError = cause;
+            });
+            resume(Effect.succeed(socket));
+          };
 
-      const onOpen = () => {
-        socket.off("error", onError);
-        socket.on("error", () => {});
-        resume(Effect.succeed(socket));
-      };
+          const onError = (cause: Error) => {
+            socket.off("open", onOpen);
+            resume(Effect.fail(connectionFailed(cause)));
+          };
 
-      const onError = (cause: Error) => {
-        socket.off("open", onOpen);
-        resume(Effect.fail(connectionFailed(cause)));
-      };
+          socket.once("open", onOpen);
+          socket.once("error", onError);
 
-      socket.once("open", onOpen);
-      socket.once("error", onError);
-
-      return Effect.sync(() => {
-        socket.off("open", onOpen);
-        socket.terminate();
-      });
-    }),
+          return Effect.sync(() => {
+            socket.off("open", onOpen);
+            socket.terminate();
+          });
+        }),
+      ),
+      Effect.interruptible,
+    ),
     (socket) => Effect.sync(() => socket.close()),
   );
 
@@ -616,7 +624,11 @@ const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
         };
 
         const onClose = () => {
-          resume(Effect.fail(connectionFailed(new Error("DevTools websocket closed"))));
+          resume(
+            Effect.fail(
+              connectionFailed(new Error("DevTools websocket closed", { cause: socketError })),
+            ),
+          );
         };
 
         socket.on("message", onMessage);
