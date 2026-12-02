@@ -278,7 +278,7 @@ const setPath = (
 
     if (existing) {
       current = existing;
-    } else if (segment in current) {
+    } else if (Object.hasOwn(current, segment)) {
       return;
     } else {
       const next: JsonSelection = {};

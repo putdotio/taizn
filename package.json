@@ -63,7 +63,7 @@
     "test": "vp test run",
     "test:coverage": "vp test run --coverage",
     "typecheck": "tsc --noEmit",
-    "verify": "knip && effect-tsgo vp check . && vp pack src/taizn.ts && node dist/taizn.mjs --version && node dist/taizn.mjs --help >/dev/null && vp test run --coverage && skillcheck lint && npm pack --dry-run"
+    "verify": "knip && effect-tsgo vp check . && tsc --noEmit && vp pack src/taizn.ts && node dist/taizn.mjs --version && node dist/taizn.mjs --help >/dev/null && vp test run --coverage && skillcheck lint && npm pack --dry-run"
   },
   "dependencies": {
     "@effect/platform-node": "4.2.0",

@@ -30,10 +30,9 @@ const SELLER_APPLICATIONS_URL = "https://seller.samsungapps.com/tv/tizen-applica
 const SELLER_LOGIN_URL = "https://seller.samsungapps.com/tv/";
 const SELLER_TIMEOUT_MS = 10_000;
 
-export class SellerApplication extends Schema.Class<
-  SellerApplication,
-  { readonly brand: unique symbol }
->("SellerApplication")({
+class SellerApplication extends Schema.Class<SellerApplication, { readonly brand: unique symbol }>(
+  "SellerApplication",
+)({
   name: Schema.NonEmptyString,
   sellerAppId: Schema.NonEmptyString,
   status: Schema.NonEmptyString,
