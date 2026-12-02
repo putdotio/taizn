@@ -27,7 +27,7 @@ import {
   RosettaRequired,
 } from "./errors.js";
 import { escapeXml, setXmlAttribute } from "./xml.js";
-import { jsonForOutput, validateAgentResourceInput, writeJsonArtifact } from "./io.js";
+import { emitResult, validateAgentResourceInput, writeJsonArtifact } from "./io.js";
 
 type Certificates = {
   readonly author: string;
@@ -100,38 +100,19 @@ export const checkTizen = Effect.fn("checkTizen")(function* (
     },
   };
 
-  if (options.artifact) {
-    yield* writeJsonArtifact(options.artifact, result);
-  }
-
-  if (options.json) {
-    yield* Console.log(yield* jsonForOutput(result, { fields: options.fields }));
-
-    return;
-  }
-
-  yield* Console.log(`Tizen CLI: ${tizenPath}`);
-  yield* Console.log(`sdb: ${sdbPath}`);
-
-  if (devices.length === 0) {
-    yield* Console.log("connected targets: none");
-
-    if (options.artifact) {
-      yield* Console.log(`Check artifact: ${options.artifact}`);
-    }
-
-    return;
-  }
-
-  yield* Console.log("connected targets:");
-
-  for (const device of devices) {
-    yield* Console.log(`- ${device.id}${device.label ? ` (${device.label})` : ""}`);
-  }
-
-  if (options.artifact) {
-    yield* Console.log(`Check artifact: ${options.artifact}`);
-  }
+  yield* emitResult(result, options, {
+    artifactLabel: "Check artifact",
+    lines: () => [
+      `Tizen CLI: ${tizenPath}`,
+      `sdb: ${sdbPath}`,
+      ...(devices.length === 0
+        ? ["connected targets: none"]
+        : [
+            "connected targets:",
+            ...devices.map((device) => `- ${device.id}${device.label ? ` (${device.label})` : ""}`),
+          ]),
+    ],
+  });
 });
 
 export const createProfile = Effect.fn("createProfile")(function* (
@@ -345,37 +326,19 @@ export const listInstalledApplications = Effect.fn("listInstalledApplications")(
     target,
   };
 
-  if (options.artifact) {
-    yield* writeJsonArtifact(options.artifact, result);
-  }
-
-  if (options.json) {
-    yield* Console.log(yield* jsonForOutput(result, { fields: options.fields }));
-
-    return;
-  }
-
   const suffix = queryLabel ? ` matching "${queryLabel}"` : "";
 
-  yield* Console.log(`Installed Tizen applications${suffix} on ${target}:`);
-
-  if (applications.length === 0) {
-    yield* Console.log("none");
-
-    if (options.artifact) {
-      yield* Console.log(`Apps artifact: ${options.artifact}`);
-    }
-
-    return;
-  }
-
-  for (const application of applications) {
-    yield* Console.log(`- ${application.name} (${application.applicationId})`);
-  }
-
-  if (options.artifact) {
-    yield* Console.log(`Apps artifact: ${options.artifact}`);
-  }
+  yield* emitResult(result, options, {
+    artifactLabel: "Apps artifact",
+    lines: () => [
+      `Installed Tizen applications${suffix} on ${target}:`,
+      ...(applications.length === 0
+        ? ["none"]
+        : applications.map(
+            (application) => `- ${application.name} (${application.applicationId})`,
+          )),
+    ],
+  });
 });
 
 export const launchInstalledApplication = Effect.fn("launchInstalledApplication")(function* (
@@ -440,29 +403,16 @@ export const proveInstalledApplication = Effect.fn("proveInstalledApplication")(
     tizenCli: tizenPath,
   };
 
-  if (options.artifact) {
-    yield* writeJsonArtifact(options.artifact, proof);
-  }
-
-  if (options.json) {
-    yield* Console.log(yield* jsonForOutput(proof, { fields: options.fields }));
-
-    return;
-  }
-
-  yield* Console.log(`Tizen target: ${target}`);
-  yield* Console.log(`Installed application: ${application.name} (${application.applicationId})`);
-
-  if (options.dryRun) {
-    yield* Console.log(`Launch proof dry-run: ${application.applicationId} resolved on ${target}`);
-  } else {
-    yield* Console.log(launchOutput.trim());
-    yield* Console.log(`Launch proof: ${application.applicationId} started on ${target}`);
-  }
-
-  if (options.artifact) {
-    yield* Console.log(`Proof artifact: ${options.artifact}`);
-  }
+  yield* emitResult(proof, options, {
+    artifactLabel: "Proof artifact",
+    lines: () => [
+      `Tizen target: ${target}`,
+      `Installed application: ${application.name} (${application.applicationId})`,
+      ...(options.dryRun
+        ? [`Launch proof dry-run: ${application.applicationId} resolved on ${target}`]
+        : [launchOutput.trim(), `Launch proof: ${application.applicationId} started on ${target}`]),
+    ],
+  });
 });
 
 export const listTizenTargets = Effect.fn("listTizenTargets")(function* (env: TaiznEnv) {
@@ -535,11 +485,11 @@ export const captureTizenLogs = Effect.fn("captureTizenLogs")(function* (
     target,
   };
 
-  if (options.artifact) {
-    yield* writeJsonArtifact(options.artifact, artifact);
-  }
-
   if (outputMode === "ndjson") {
+    if (options.artifact) {
+      yield* writeJsonArtifact(options.artifact, artifact);
+    }
+
     for (const [index, line] of lines.entries()) {
       yield* Console.log(
         JSON.stringify({
@@ -554,17 +504,14 @@ export const captureTizenLogs = Effect.fn("captureTizenLogs")(function* (
     return;
   }
 
-  if (options.json || outputMode === "json") {
-    yield* Console.log(yield* jsonForOutput(artifact, { fields: options.fields }));
-
-    return;
-  }
-
-  yield* Console.log(`Captured ${lines.length} log lines from ${target}`);
-
-  if (options.artifact) {
-    yield* Console.log(`Log artifact: ${options.artifact}`);
-  }
+  yield* emitResult(
+    artifact,
+    { ...options, json: options.json || outputMode === "json" },
+    {
+      artifactLabel: "Log artifact",
+      lines: () => [`Captured ${lines.length} log lines from ${target}`],
+    },
+  );
 });
 
 const resolveTizenCli = Effect.fn("resolveTizenCli")(function* (env: TaiznEnv) {

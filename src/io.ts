@@ -1,10 +1,20 @@
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { Effect, FileSystem, Predicate } from "effect";
+import { Console, Effect, FileSystem, Predicate } from "effect";
 import { FileSystemFailure, InvalidInput, InvalidJson } from "./errors.js";
 import { getPaths } from "./runtime.js";
 
 export type JsonOutputOptions = {
   readonly fields?: string;
+};
+
+export type ResultOutputOptions = JsonOutputOptions & {
+  readonly artifact?: string;
+  readonly json?: boolean;
+};
+
+export type TextOutput<A> = {
+  readonly artifactLabel?: string;
+  readonly lines: (result: A) => ReadonlyArray<string>;
 };
 
 export const readJsonFile = Effect.fn("readJsonFile")(function* (path: string) {
@@ -131,6 +141,30 @@ export const writeJsonArtifact = Effect.fn("writeJsonArtifact")(function* (
     .pipe(Effect.mapError((cause) => new FileSystemFailure({ cause, operation: "write", path })));
 
   return path;
+});
+
+export const emitResult = Effect.fn("emitResult")(function* <A>(
+  result: A,
+  options: ResultOutputOptions,
+  text: TextOutput<A>,
+) {
+  if (options.artifact) {
+    yield* writeJsonArtifact(options.artifact, result);
+  }
+
+  if (options.json) {
+    yield* Console.log(yield* jsonForOutput(result, { fields: options.fields }));
+
+    return;
+  }
+
+  for (const line of text.lines(result)) {
+    yield* Console.log(line);
+  }
+
+  if (options.artifact && text.artifactLabel) {
+    yield* Console.log(`${text.artifactLabel}: ${options.artifact}`);
+  }
 });
 
 export const jsonForOutput = Effect.fn("jsonForOutput")(function* (

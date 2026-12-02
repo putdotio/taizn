@@ -1,4 +1,4 @@
-import { Console, Effect } from "effect";
+import { Effect } from "effect";
 import type { TaiznContext } from "./context.js";
 import {
   extractAssetUrls,
@@ -7,7 +7,7 @@ import {
   validateAssetUrls,
 } from "./assets.js";
 import { InvalidInput } from "./errors.js";
-import { jsonForOutput, writeJsonArtifact } from "./io.js";
+import { emitResult } from "./io.js";
 
 type ProbeOptions = {
   readonly artifact?: string;
@@ -37,32 +37,14 @@ export const probeHostedAssets = Effect.fn("probeHostedAssets")(function* (
     probes,
   };
 
-  if (options.artifact) {
-    yield* writeJsonArtifact(options.artifact, result);
-  }
-
-  if (options.json) {
-    yield* Console.log(yield* jsonForOutput(result, { fields: options.fields }));
-
-    if (probes.some((probe) => !probe.ok)) {
-      return yield* new InvalidInput({
-        details: `${probes.filter((probe) => !probe.ok).length}/${probes.length} probes failed`,
-        label: "hosted asset probe",
-      });
-    }
-
-    return;
-  }
-
-  yield* Console.log(
-    options.dryRun
-      ? `Hosted asset probe dry-run: ${selectedUrls.length} URLs`
-      : `Hosted asset probe: ${probes.filter((probe) => probe.ok).length}/${selectedUrls.length} URLs ok`,
-  );
-
-  if (options.artifact) {
-    yield* Console.log(`Hosted asset artifact: ${options.artifact}`);
-  }
+  yield* emitResult(result, options, {
+    artifactLabel: "Hosted asset artifact",
+    lines: () => [
+      options.dryRun
+        ? `Hosted asset probe dry-run: ${selectedUrls.length} URLs`
+        : `Hosted asset probe: ${probes.filter((probe) => probe.ok).length}/${selectedUrls.length} URLs ok`,
+    ],
+  });
 
   if (probes.some((probe) => !probe.ok)) {
     return yield* new InvalidInput({

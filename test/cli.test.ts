@@ -202,6 +202,25 @@ describe("taizn cli", () => {
     });
   });
 
+  it("picks the Seller Office browser for the host platform", async () => {
+    const dir = tempDir("taizn-seller-platform-");
+
+    const result = await runTaiznInProcess(
+      ["seller", "login", "--dry-run", "--json"],
+      dir,
+      { TAIZN_SELLER_BROWSER: undefined },
+      30_000,
+      true,
+      "win32",
+    );
+
+    assert.strictEqual(result.status, 0);
+    assert.strictEqual(
+      JSON.parse(result.stdout).browser,
+      String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
+    );
+  });
+
   it("reports a missing Seller Office browser session as structured JSON", async () => {
     const dir = tempDir("taizn-seller-missing-");
     const result = await runTaiznInProcess(["seller", "apps", "list", "--json"], dir);
@@ -265,6 +284,29 @@ describe("taizn cli", () => {
     }
   });
 
+  it("sends each Seller Office evaluation retry as a new CDP request", async () => {
+    const dir = tempDir("taizn-seller-retry-");
+    const fixture = await startFakeSellerBrowser(dir, { applications: [], state: "ready" }, [], 11);
+    const warnings: Array<string> = [];
+    const onWarning = (warning: Error) => warnings.push(warning.name);
+    process.on("warning", onWarning);
+
+    try {
+      const result = await runTaiznInProcess(["seller", "apps", "list", "--json"], dir);
+      await new Promise((resolve) => {
+        setImmediate(resolve);
+      });
+
+      assert.strictEqual(result.status, 0);
+      assert.strictEqual(fixture.evaluateIds.length, 12);
+      assert.strictEqual(new Set(fixture.evaluateIds).size, 12);
+      assert.deepStrictEqual(warnings, []);
+    } finally {
+      process.off("warning", onWarning);
+      fixture.close();
+    }
+  });
+
   it("fails clearly when Seller Office is signed out", async () => {
     const dir = tempDir("taizn-seller-signed-out-");
     const fixture = await startFakeSellerBrowser(dir, { state: "signedOut" });
@@ -301,6 +343,47 @@ describe("taizn cli", () => {
       });
     } finally {
       fixture.close();
+    }
+  });
+
+  it("reports a broken DevTools endpoint as a browser connection failure", async () => {
+    const bodies = [
+      JSON.stringify([
+        { id: "bad-url", type: "page", url: "about:blank", webSocketDebuggerUrl: "not a url" },
+      ]),
+      JSON.stringify([{ type: 1 }]),
+    ];
+
+    for (const body of bodies) {
+      const dir = tempDir("taizn-seller-bad-devtools-");
+
+      const server = createServer((_request, response) => {
+        response.setHeader("content-type", "application/json");
+        response.end(body);
+      });
+
+      await waitForHttpServer(server);
+      const address = server.address();
+
+      if (!address || typeof address === "string") {
+        server.close();
+        throw new Error("Expected DevTools HTTP address.");
+      }
+
+      mkdirSync(join(dir, ".taizn"), { recursive: true });
+      writeFileSync(
+        join(dir, ".taizn/seller.json"),
+        `${JSON.stringify({ port: address.port, schemaVersion: 1 })}\n`,
+      );
+
+      try {
+        const result = await runTaiznInProcess(["seller", "apps", "list", "--json"], dir);
+
+        assert.strictEqual(result.status, 1);
+        assert.strictEqual(JSON.parse(result.stderr).error.type, "SellerBrowserConnectionFailed");
+      } finally {
+        server.close();
+      }
     }
   });
 
@@ -3320,8 +3403,10 @@ const startFakeSellerBrowser = async (
   dir: string,
   extraction: unknown,
   unansweredMethods: ReadonlyArray<string> = [],
+  loadingEvaluations = 0,
 ) => {
   const methods: Array<string> = [];
+  const evaluateIds: Array<number> = [];
   const httpPaths: Array<string> = [];
   const websocketServer = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await waitForServer(websocketServer);
@@ -3342,12 +3427,18 @@ const startFakeSellerBrowser = async (
         return;
       }
 
+      if (request.method === "Runtime.evaluate") {
+        evaluateIds.push(request.id);
+      }
+
+      const value = evaluateIds.length <= loadingEvaluations ? { state: "loading" } : extraction;
+
       socket.send(
         JSON.stringify({
           id: request.id,
           result:
             request.method === "Runtime.evaluate"
-              ? { result: { type: "object", value: extraction } }
+              ? { result: { type: "object", value } }
               : { frameId: "fixture" },
         }),
       );
@@ -3389,6 +3480,7 @@ const startFakeSellerBrowser = async (
       httpServer.close();
       websocketServer.close();
     },
+    evaluateIds,
     httpPaths,
     methods,
   };

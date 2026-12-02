@@ -12,7 +12,7 @@ import {
   TvRemoteTimeout,
   TvRemoteUnauthorized,
 } from "./errors.js";
-import { jsonForOutput, writeJsonArtifact } from "./io.js";
+import { emitResult } from "./io.js";
 import { getPaths } from "./runtime.js";
 
 const DEFAULT_REMOTE_NAME = "taizn";
@@ -288,29 +288,19 @@ export const sendSamsungTvKeys = Effect.fn("sendSamsungTvKeys")(function* (
     },
   };
 
-  if (pressOptions?.artifact) {
-    yield* writeJsonArtifact(pressOptions.artifact, result);
-  }
-
-  if (pressOptions?.json) {
-    yield* Console.log(yield* jsonForOutput(result, { fields: pressOptions.fields }));
-
-    return;
-  }
-
-  if (!pressOptions?.quiet) {
-    yield* Console.log(
-      pressOptions?.dryRun
-        ? `TV press dry-run: ${keys.join(", ")}`
-        : keys.length === 1
-          ? `Sent Samsung TV remote key: ${keys[0]}`
-          : `Sent Samsung TV remote keys: ${keys.join(", ")}`,
-    );
-  }
-
-  if (pressOptions?.artifact) {
-    yield* Console.log(`TV press artifact: ${pressOptions.artifact}`);
-  }
+  yield* emitResult(result, pressOptions ?? {}, {
+    artifactLabel: "TV press artifact",
+    lines: () =>
+      pressOptions?.quiet
+        ? []
+        : [
+            pressOptions?.dryRun
+              ? `TV press dry-run: ${keys.join(", ")}`
+              : keys.length === 1
+                ? `Sent Samsung TV remote key: ${keys[0]}`
+                : `Sent Samsung TV remote keys: ${keys.join(", ")}`,
+          ],
+  });
 });
 
 export const diagnoseSamsungTvRemote = Effect.fn("diagnoseSamsungTvRemote")(function* (
@@ -360,34 +350,20 @@ export const diagnoseSamsungTvRemote = Effect.fn("diagnoseSamsungTvRemote")(func
     target: env.target,
   };
 
-  if (doctorOptions.artifact) {
-    yield* writeJsonArtifact(doctorOptions.artifact, result);
-  }
-
-  if (doctorOptions.json) {
-    yield* Console.log(yield* jsonForOutput(result, { fields: doctorOptions.fields }));
-
-    return;
-  }
-
-  yield* Console.log(`Samsung TV doctor: ${host ?? "missing host"}`);
-  yield* Console.log(`host_source: ${hostSource}`);
-  yield* Console.log(`info: ${info.ok ? `ok ${info.name}` : `failed ${info.error.type}`}`);
-  yield* Console.log(`remote: ${result.remote.target ?? "missing"}`);
-  yield* Console.log(`token_configured: ${result.remote.tokenConfigured ? "yes" : "no"}`);
-  yield* Console.log(`remote_state: ${result.state.status}`);
-
-  if (connection.tested) {
-    yield* Console.log(
-      `remote_connect: ${connection.ok ? "ok" : `failed ${connection.error.type}`}`,
-    );
-  } else {
-    yield* Console.log(`remote_connect: skipped (${connection.reason})`);
-  }
-
-  if (doctorOptions.artifact) {
-    yield* Console.log(`TV doctor artifact: ${doctorOptions.artifact}`);
-  }
+  yield* emitResult(result, doctorOptions, {
+    artifactLabel: "TV doctor artifact",
+    lines: () => [
+      `Samsung TV doctor: ${host ?? "missing host"}`,
+      `host_source: ${hostSource}`,
+      `info: ${info.ok ? `ok ${info.name}` : `failed ${info.error.type}`}`,
+      `remote: ${result.remote.target ?? "missing"}`,
+      `token_configured: ${result.remote.tokenConfigured ? "yes" : "no"}`,
+      `remote_state: ${result.state.status}`,
+      connection.tested
+        ? `remote_connect: ${connection.ok ? "ok" : `failed ${connection.error.type}`}`
+        : `remote_connect: skipped (${connection.reason})`,
+    ],
+  });
 });
 
 export const showSamsungTvInfo = Effect.fn("showSamsungTvInfo")(function* (
@@ -421,28 +397,19 @@ export const showSamsungTvInfo = Effect.fn("showSamsungTvInfo")(function* (
     uri: info.uri,
   };
 
-  if (infoOptions.artifact) {
-    yield* writeJsonArtifact(infoOptions.artifact, result);
-  }
-
-  if (infoOptions.json) {
-    yield* Console.log(yield* jsonForOutput(result, { fields: infoOptions.fields }));
-
-    return;
-  }
-
-  yield* Console.log(`Samsung TV: ${decodeHtml(info.name)}`);
-  yield* Console.log(`model: ${info.device.modelName ?? "unknown"}`);
-  yield* Console.log(`ip: ${info.device.ip ?? options.host}`);
-  yield* Console.log(`remote: ${info.remote ?? "unknown"}`);
-  yield* Console.log(`remote_available: ${support?.remote_available ?? "unknown"}`);
-  yield* Console.log(`token_auth: ${info.device.TokenAuthSupport ?? "unknown"}`);
-  yield* Console.log(`developer_ip: ${info.device.developerIP ?? "unknown"}`);
-  yield* Console.log(`developer_mode: ${info.device.developerMode ?? "unknown"}`);
-
-  if (infoOptions.artifact) {
-    yield* Console.log(`TV info artifact: ${infoOptions.artifact}`);
-  }
+  yield* emitResult(result, infoOptions, {
+    artifactLabel: "TV info artifact",
+    lines: () => [
+      `Samsung TV: ${decodeHtml(info.name)}`,
+      `model: ${info.device.modelName ?? "unknown"}`,
+      `ip: ${info.device.ip ?? options.host}`,
+      `remote: ${info.remote ?? "unknown"}`,
+      `remote_available: ${support?.remote_available ?? "unknown"}`,
+      `token_auth: ${info.device.TokenAuthSupport ?? "unknown"}`,
+      `developer_ip: ${info.device.developerIP ?? "unknown"}`,
+      `developer_mode: ${info.device.developerMode ?? "unknown"}`,
+    ],
+  });
 });
 
 const resolveRemoteOptions = Effect.fn("resolveRemoteOptions")(function* (
