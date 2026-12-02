@@ -2767,6 +2767,7 @@ describe("taizn cli", () => {
 
     assert.strictEqual(failure._tag, "CommandFailed");
     assert.include(failure.message, "dlog unavailable");
+    assert.include(failure.message, "exit code 3");
 
     const silent = await Effect.runPromise(
       captureForDuration(command, ["silent"], 5000).pipe(Effect.flip, Effect.provide(layer)),

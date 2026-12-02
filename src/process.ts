@@ -220,7 +220,10 @@ export const captureForDuration = Effect.fn("captureForDuration")(function* (
         return yield* Ref.get(stdout);
       }
 
-      const stderr = yield* Fiber.join(stderrFiber);
+      const stderr = yield* Fiber.join(stderrFiber).pipe(
+        Effect.timeoutOption(drainTimeoutMs),
+        Effect.map(Option.getOrElse(() => "")),
+      );
 
       return yield* commandFailed(command, args, {
         ...Match.value(status.value).pipe(

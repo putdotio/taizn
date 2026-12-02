@@ -597,9 +597,8 @@ const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
             socket.off("open", onOpen);
             socket.terminate();
           });
-        }),
+        }).pipe(Effect.interruptible),
       ),
-      Effect.interruptible,
     ),
     (socket) => Effect.sync(() => socket.close()),
   );
