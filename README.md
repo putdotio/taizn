@@ -156,6 +156,10 @@ pnpm exec taizn tv doctor --connect --json --artifact .taizn/tv-doctor.json
 ```
 
 - Run `--dry-run` before mutating platform state when the command supports it.
+- A failed `--json` command prints `ok: false` with `error.type`,
+  `error.message`, and `error.cause`. For `CommandFailed`, `message` names the
+  command, and `cause` holds the tool's stderr or spawn error, then its exit
+  code or signal. Text output prints the same lines.
 - Artifact paths must resolve inside the physical app directory, symlinks
   included. The check runs before writing and does not guard against
   concurrent filesystem changes.

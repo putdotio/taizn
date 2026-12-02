@@ -25,8 +25,8 @@ import { probeAssetUrls } from "../src/assets.js";
 import { TaiznEnv } from "../src/env.js";
 import { runTaiznCli } from "../src/main.js";
 import { fetchSamsungTvInfo, sendSamsungTvKeys } from "../src/remote.js";
-import { appBuildEnv, needsRosetta, redactCommandArgs, TaiznSystem } from "../src/runtime.js";
-import { captureForDuration, CommandTimeoutMs } from "../src/tizen.js";
+import { captureForDuration, CommandTimeoutMs, redactCommandArgs } from "../src/process.js";
+import { appBuildEnv, needsRosetta, TaiznSystem } from "../src/runtime.js";
 
 const cliPath = resolve("dist/taizn.mjs");
 
@@ -885,6 +885,17 @@ describe("taizn cli", () => {
     assert.strictEqual(blankDist.status, 0);
     const blankDistCall = JSON.parse(readFileSync(join(dir, "profile-call.json"), "utf8"));
     assert.strictEqual(blankDistCall.args[blankDistCall.args.indexOf("-dp") + 1], "author-secret");
+
+    chmodSync(join(dir, "fake-tizen.mjs"), 0o644);
+
+    const unrunnable = await runTaiznInProcess(["profile"], dir, {
+      TAIZN_CERT_PASSWORD: "author-secret",
+      TAIZN_TIZEN_CLI: join(dir, "fake-tizen.mjs"),
+    });
+
+    assert.strictEqual(unrunnable.status, 1);
+    assert.include(unrunnable.stderr, "PermissionDenied");
+    assert.notInclude(unrunnable.stderr, "author-secret");
   });
 
   it("redacts Tizen password command arguments", async () => {
@@ -2596,6 +2607,64 @@ describe("taizn cli", () => {
     assert.strictEqual(error.type, "CommandFailed");
     assert.isString(error.cause);
     assert.isNotEmpty(error.cause);
+    assert.notInclude(error.message, error.cause);
+  });
+
+  it("reports why a Tizen tool could not start", async () => {
+    const dir = tempDir("taizn-unrunnable-sdb-");
+    writeFileSync(join(dir, "sdb"), "");
+    chmodSync(join(dir, "sdb"), 0o644);
+
+    const result = await runTaiznInProcess(["targets", "list", "--json"], dir, {
+      TAIZN_SDB: join(dir, "sdb"),
+    });
+
+    assert.strictEqual(result.status, 1);
+    const error = JSON.parse(result.stderr).error;
+    assert.strictEqual(error.type, "CommandFailed");
+    assert.include(error.cause, "PermissionDenied");
+  });
+
+  it("captures timed output and reports a failed capture's stderr", async () => {
+    const dir = tempDir("taizn-capture-duration-");
+    const command = join(dir, "log.mjs");
+    writeFileSync(
+      command,
+      `#!/usr/bin/env node
+        if (process.argv[2] === "fail") {
+          console.error("dlog unavailable");
+          process.exit(3);
+        }
+        if (process.argv[2] === "silent") {
+          process.exit(4);
+        }
+        console.log("first line");
+        setInterval(() => {}, 1_000);
+      `,
+    );
+    chmodSync(command, 0o755);
+
+    const layer = TaiznSystem.Live.pipe(Layer.provideMerge(NodeServices.layer));
+
+    const output = await Effect.runPromise(
+      captureForDuration(command, ["stream"], 2000).pipe(Effect.provide(layer)),
+    );
+
+    assert.strictEqual(output, "first line\n");
+
+    const failure = await Effect.runPromise(
+      captureForDuration(command, ["fail"], 5000).pipe(Effect.flip, Effect.provide(layer)),
+    );
+
+    assert.strictEqual(failure._tag, "CommandFailed");
+    assert.include(failure.message, "dlog unavailable");
+    assert.include(failure.message, "exit code 3");
+
+    const silent = await Effect.runPromise(
+      captureForDuration(command, ["silent"], 5000).pipe(Effect.flip, Effect.provide(layer)),
+    );
+
+    assert.include(silent.message, "exit code 4");
   });
 
   it("restores in-archive relative symlinks", async () => {
