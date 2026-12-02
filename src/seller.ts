@@ -595,11 +595,22 @@ const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
 
       return Effect.callback<unknown, SellerBrowserConnectionFailed | SellerPortalProtocolError>(
         (resume) => {
+          const settle = (
+            result: Effect.Effect<
+              unknown,
+              SellerBrowserConnectionFailed | SellerPortalProtocolError
+            >,
+          ) => {
+            socket.off("message", onMessage);
+            socket.off("close", onClose);
+            resume(result);
+          };
+
           const onMessage = (data: WebSocket.RawData) => {
             const decoded = decodeCdpMessage(data.toString());
 
             if (Result.isFailure(decoded)) {
-              resume(
+              settle(
                 Effect.fail(
                   SellerPortalProtocolError.make({ details: "invalid DevTools response" }),
                 ),
@@ -614,7 +625,7 @@ const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
               return;
             }
 
-            resume(
+            settle(
               message.error
                 ? Effect.fail(
                     SellerPortalProtocolError.make({
@@ -626,7 +637,7 @@ const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
           };
 
           const onClose = () => {
-            resume(
+            settle(
               Effect.fail(
                 connectionFailed(new Error("DevTools websocket closed", { cause: socketError })),
               ),
@@ -637,7 +648,7 @@ const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
           socket.once("close", onClose);
           socket.send(JSON.stringify({ id, method, params }), (cause) => {
             if (cause) {
-              resume(Effect.fail(connectionFailed(cause)));
+              settle(Effect.fail(connectionFailed(cause)));
             }
           });
 
