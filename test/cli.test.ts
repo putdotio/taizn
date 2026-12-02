@@ -600,6 +600,18 @@ describe("taizn cli", () => {
     assert.deepStrictEqual(JSON.parse(result.stdout), {
       applications: { 0: { id: "Example.app" } },
     });
+
+    const length = await runTaiznInProcess(
+      ["apps", "--json", "--fields", "applications.length", "example"],
+      dir,
+      {
+        TAIZN_SDB: join(dir, "fake-sdb.mjs"),
+        TAIZN_TARGET: "127.0.0.1:26101",
+      },
+    );
+
+    assert.strictEqual(length.status, 0);
+    assert.deepStrictEqual(JSON.parse(length.stdout), { applications: { length: 1 } });
   });
 
   it("prints only JSON for installed applications when auto-picking one target", async () => {
@@ -1227,6 +1239,29 @@ describe("taizn cli", () => {
     } finally {
       infoServer.close();
       remoteServer.close();
+    }
+  });
+
+  it("reports a non-JSON Samsung TV info body as a connection failure", async () => {
+    const server = createServer((_request, response) => {
+      response.end("<html></html>");
+    });
+
+    try {
+      await waitForHttpServer(server);
+      const address = server.address();
+
+      if (!address || Predicate.isString(address)) {
+        throw new Error("Expected TCP HTTP test server address.");
+      }
+
+      const error = await Effect.runPromise(
+        fetchSamsungTvInfo("127.0.0.1", { port: address.port }).pipe(Effect.flip),
+      );
+
+      assert.strictEqual(error._tag, "TvRemoteConnectionFailed");
+    } finally {
+      server.close();
     }
   });
 

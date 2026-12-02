@@ -763,6 +763,8 @@ const connectRemotePromise = (
     });
   });
 
+const decodeTvInfoJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
+
 export const fetchSamsungTvInfo = Effect.fn("fetchSamsungTvInfo")(function* (
   host: string,
   options?: { readonly port?: number; readonly timeoutMs?: number },
@@ -790,7 +792,11 @@ export const fetchSamsungTvInfo = Effect.fn("fetchSamsungTvInfo")(function* (
         : new TvRemoteConnectionFailed({ cause, target: url }),
   });
 
-  return yield* Schema.decodeEffect(Schema.fromJsonString(TvInfo))(body, { errors: "all" }).pipe(
+  const json = yield* decodeTvInfoJson(body).pipe(
+    Effect.mapError((cause) => new TvRemoteConnectionFailed({ cause, target: url })),
+  );
+
+  return yield* Schema.decodeUnknownEffect(TvInfo)(json, { errors: "all" }).pipe(
     Effect.mapError((error) => new TvRemoteProtocolError({ details: error.message })),
   );
 });

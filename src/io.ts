@@ -256,7 +256,11 @@ const readPath = (source: Schema.Json, segments: ReadonlyArray<string>) => {
       return undefined;
     }
 
-    current = Object.entries(current).find(([key]) => key === segment)?.[1];
+    const entries: ReadonlyArray<[string, Schema.Json]> = Object.entries(current);
+    current =
+      segment === "length" && Array.isArray(current)
+        ? entries.length
+        : entries.find(([key]) => key === segment)?.[1];
   }
 
   return current;
