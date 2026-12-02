@@ -234,15 +234,3 @@ export const readPassword = Effect.fn("readPassword")(function* (
 
   return entered.value;
 });
-
-export const redactCommandArgs = (args: ReadonlyArray<string>) => {
-  const sensitiveValueFlags = new Set(["-p", "-dp"]);
-
-  return args.map((arg, index) => {
-    if (index > 0 && sensitiveValueFlags.has(args[index - 1] ?? "")) {
-      return "[redacted]";
-    }
-
-    return arg;
-  });
-};

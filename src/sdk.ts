@@ -10,7 +10,8 @@ import {
   UnsupportedPlatform,
 } from "./errors.js";
 import { getPaths, requireFile, TaiznSystem } from "./runtime.js";
-import { requireNativeOrRosetta, run } from "./tizen.js";
+import { run } from "./process.js";
+import { requireNativeOrRosetta } from "./tizen.js";
 
 export type SdkInstallOptions = {
   readonly downloadDir?: string;

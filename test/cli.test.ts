@@ -25,8 +25,8 @@ import { probeAssetUrls } from "../src/assets.js";
 import { TaiznEnv } from "../src/env.js";
 import { runTaiznCli } from "../src/main.js";
 import { fetchSamsungTvInfo, sendSamsungTvKeys } from "../src/remote.js";
-import { appBuildEnv, needsRosetta, redactCommandArgs, TaiznSystem } from "../src/runtime.js";
-import { captureForDuration, CommandTimeoutMs } from "../src/tizen.js";
+import { captureForDuration, CommandTimeoutMs, redactCommandArgs } from "../src/process.js";
+import { appBuildEnv, needsRosetta, TaiznSystem } from "../src/runtime.js";
 
 const cliPath = resolve("dist/taizn.mjs");
 
@@ -2583,6 +2583,53 @@ describe("taizn cli", () => {
     assert.strictEqual(error.type, "CommandFailed");
     assert.isString(error.cause);
     assert.isNotEmpty(error.cause);
+  });
+
+  it("reports why a Tizen tool could not start", async () => {
+    const dir = tempDir("taizn-unrunnable-sdb-");
+    writeFileSync(join(dir, "sdb"), "");
+    chmodSync(join(dir, "sdb"), 0o644);
+
+    const result = await runTaiznInProcess(["targets", "list", "--json"], dir, {
+      TAIZN_SDB: join(dir, "sdb"),
+    });
+
+    assert.strictEqual(result.status, 1);
+    const error = JSON.parse(result.stderr).error;
+    assert.strictEqual(error.type, "CommandFailed");
+    assert.include(error.cause, "PermissionDenied");
+  });
+
+  it("captures timed output and reports a failed capture's stderr", async () => {
+    const dir = tempDir("taizn-capture-duration-");
+    const command = join(dir, "log.mjs");
+    writeFileSync(
+      command,
+      `#!/usr/bin/env node
+        if (process.argv[2] === "fail") {
+          console.error("dlog unavailable");
+          process.exit(3);
+        }
+        console.log("first line");
+        setInterval(() => {}, 1_000);
+      `,
+    );
+    chmodSync(command, 0o755);
+
+    const layer = TaiznSystem.Live.pipe(Layer.provideMerge(NodeServices.layer));
+
+    const output = await Effect.runPromise(
+      captureForDuration(command, ["stream"], 500).pipe(Effect.provide(layer)),
+    );
+
+    assert.strictEqual(output, "first line\n");
+
+    const failure = await Effect.runPromise(
+      captureForDuration(command, ["fail"], 5000).pipe(Effect.flip, Effect.provide(layer)),
+    );
+
+    assert.strictEqual(failure._tag, "CommandFailed");
+    assert.include(failure.message, "dlog unavailable");
   });
 
   it("restores in-archive relative symlinks", async () => {

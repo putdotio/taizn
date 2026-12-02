@@ -1,7 +1,4 @@
-import { Console, Context, DateTime, Effect, FileSystem, Redacted, Stream } from "effect";
-import { ChildProcess } from "effect/process";
-import { ChildProcessSpawner } from "effect/process";
-import { spawn } from "node:child_process";
+import { Console, DateTime, Effect, FileSystem, Redacted } from "effect";
 import { dirname, join } from "node:path";
 import type { TaiznContext } from "./context.js";
 import type { TizenConfig, TizenVariant } from "./config.js";
@@ -15,16 +12,12 @@ import {
   getPaths,
   needsRosetta,
   readPassword,
-  redactCommandArgs,
   requireFile,
   TaiznSystem,
-  withTizenPath,
 } from "./runtime.js";
-import type { ChildEnv } from "./runtime.js";
+import { capture, captureForDuration, run } from "./process.js";
 import {
   ApplicationNotFound,
-  CommandFailed,
-  CommandTimeout,
   FileSystemFailure,
   InvalidInput,
   MissingTizenTarget,
@@ -35,10 +28,6 @@ import {
 } from "./errors.js";
 import { escapeXml, setXmlAttribute } from "./xml.js";
 import { jsonForOutput, validateAgentResourceInput, writeJsonArtifact } from "./io.js";
-
-export const CommandTimeoutMs = Context.Reference<number>("taizn/CommandTimeoutMs", {
-  defaultValue: () => 30_000,
-});
 
 type Certificates = {
   readonly author: string;
@@ -64,13 +53,6 @@ type WidgetIndexOptions = {
 
 type WidgetStageOptions = WidgetIndexOptions & {
   readonly excludeFiles: ReadonlyArray<string>;
-};
-
-type RunOptions = {
-  readonly finite?: boolean;
-  readonly quiet?: boolean;
-  readonly cwd?: string;
-  readonly env?: ChildEnv;
 };
 
 type RunTarget = {
@@ -1100,194 +1082,4 @@ const launchApplication = Effect.fn("launchApplication")(function* (
   });
 
   return "";
-});
-
-export const run = Effect.fn("run")(function* (
-  command: string,
-  args: ReadonlyArray<string>,
-  options: RunOptions,
-) {
-  const paths = yield* getPaths();
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const env = yield* withTizenPath(options.env ?? (yield* baseChildEnv()));
-
-  const failed = (stderr = "") =>
-    new CommandFailed({ args: redactCommandArgs(args), command, ...(stderr ? { stderr } : {}) });
-
-  const child = ChildProcess.make(command, args, {
-    cwd: options.cwd ?? paths.appDir,
-    forceKillAfter: options.finite ? "1 second" : undefined,
-    env,
-    stderr: options.quiet ? "pipe" : "inherit",
-    stdin: "inherit",
-    stdout: options.quiet ? "ignore" : "inherit",
-  });
-
-  const execution = options.quiet
-    ? Effect.scoped(
-        Effect.gen(function* () {
-          const process = yield* child;
-
-          const [stderr, exitCode] = yield* Effect.all(
-            [process.stderr.pipe(Stream.decodeText, Stream.mkString), process.exitCode],
-            { concurrency: 2 },
-          );
-
-          return { exitCode, stderr: stderr.trim() };
-        }),
-      ).pipe(Effect.mapError(() => failed()))
-    : spawner.exitCode(child).pipe(
-        Effect.map((exitCode) => ({ exitCode, stderr: "" })),
-        Effect.mapError(() => failed()),
-      );
-
-  const timeoutMs = yield* CommandTimeoutMs;
-
-  const outcome = yield* options.finite
-    ? execution.pipe(
-        Effect.timeoutOrElse({
-          duration: timeoutMs,
-          orElse: () =>
-            Effect.fail(new CommandTimeout({ args: redactCommandArgs(args), command, timeoutMs })),
-        }),
-      )
-    : execution;
-
-  if (outcome.exitCode !== 0) {
-    return yield* failed(outcome.stderr);
-  }
-});
-
-const capture = Effect.fn("capture")(function* (command: string, args: ReadonlyArray<string>) {
-  const timeoutMs = yield* CommandTimeoutMs;
-
-  const output = yield* Effect.scoped(
-    Effect.gen(function* () {
-      const paths = yield* getPaths();
-      const env = yield* withTizenPath(yield* baseChildEnv());
-
-      const process = yield* ChildProcess.make(command, args, {
-        forceKillAfter: "1 second",
-        cwd: paths.appDir,
-        env,
-        stderr: "inherit",
-      }).pipe(Effect.mapError(() => new CommandFailed({ args: redactCommandArgs(args), command })));
-
-      const output = yield* process.stdout
-        .pipe(Stream.decodeText, Stream.mkString)
-        .pipe(Effect.mapError(() => new CommandFailed({ args: redactCommandArgs(args), command })));
-
-      const exitCode = yield* process.exitCode.pipe(
-        Effect.mapError(() => new CommandFailed({ args: redactCommandArgs(args), command })),
-      );
-
-      return { exitCode, output };
-    }),
-  ).pipe(
-    Effect.timeoutOrElse({
-      duration: timeoutMs,
-      orElse: () =>
-        Effect.fail(new CommandTimeout({ args: redactCommandArgs(args), command, timeoutMs })),
-    }),
-  );
-
-  if (output.exitCode !== 0) {
-    return yield* new CommandFailed({ args: redactCommandArgs(args), command });
-  }
-
-  return output.output;
-});
-
-export const captureForDuration = Effect.fn("captureForDuration")(function* (
-  command: string,
-  args: ReadonlyArray<string>,
-  durationMs: number,
-) {
-  const paths = yield* getPaths();
-  const env = yield* withTizenPath(yield* baseChildEnv());
-
-  return yield* Effect.callback<string, unknown>((resume) => {
-    const child = spawn(command, args, {
-      cwd: paths.appDir,
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-
-    let forceKillTimer: ReturnType<typeof setTimeout> | undefined;
-    let stderr = "";
-    let settled = false;
-    let stdout = "";
-    let timedOut = false;
-
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk: string) => {
-      stderr += chunk;
-    });
-
-    const cleanup = () => {
-      clearTimeout(timer);
-      clearTimeout(forceKillTimer);
-    };
-
-    const finish = (effect: Effect.Effect<string, unknown>) => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      cleanup();
-      resume(effect);
-    };
-
-    const stopChild = () => {
-      child.kill("SIGTERM");
-      forceKillTimer ??= setTimeout(() => child.kill("SIGKILL"), 1000);
-    };
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      stopChild();
-    }, durationMs);
-
-    child.on("error", (cause) => finish(Effect.fail(cause)));
-    child.on("close", (code, signal) => {
-      if (timedOut || code === 0 || signal === "SIGTERM") {
-        finish(Effect.succeed(stdout));
-
-        return;
-      }
-
-      finish(Effect.fail(new Error(stderr.trim() || `exit ${code ?? signal ?? "unknown"}`)));
-    });
-
-    return Effect.promise(
-      () =>
-        new Promise<void>((resolve) => {
-          if (
-            settled ||
-            child.exitCode !== null ||
-            child.signalCode !== null ||
-            child.pid === undefined
-          ) {
-            cleanup();
-            resolve();
-
-            return;
-          }
-
-          settled = true;
-          cleanup();
-          const forceKill = setTimeout(() => child.kill("SIGKILL"), 1000);
-          child.once("close", () => {
-            clearTimeout(forceKill);
-            resolve();
-          });
-          child.kill("SIGTERM");
-        }),
-    );
-  }).pipe(Effect.mapError(() => new CommandFailed({ args: redactCommandArgs(args), command })));
 });

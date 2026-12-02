@@ -70,12 +70,18 @@ export class FileSystemFailure extends Schema.TaggedError<FileSystemFailure>()(
 export class CommandFailed extends Schema.TaggedError<CommandFailed>()("CommandFailed", {
   command: Schema.String,
   args: Schema.Array(Schema.String),
+  cause: Schema.optionalKey(Schema.Defect()),
   stderr: Schema.optionalKey(Schema.String),
 }) {
   override get message(): string {
-    return `Command failed: ${this.command} ${this.args.join(" ")}`;
+    const detail = this.stderr ?? causeMessage(this.cause);
+
+    return `Command failed: ${this.command} ${this.args.join(" ")}${detail ? `\n${detail}` : ""}`;
   }
 }
+
+const causeMessage = (cause: unknown) =>
+  cause instanceof Error ? cause.message : cause === undefined ? undefined : String(cause);
 
 export class RosettaRequired extends Schema.TaggedError<RosettaRequired>()("RosettaRequired", {
   label: Schema.String,
@@ -375,7 +381,8 @@ export const renderError = (error: TaiznError) => error.message;
 export const renderErrorJson = (error: TaiznError) =>
   JSON.stringify({
     error: {
-      cause: error._tag === "CommandFailed" ? error.stderr : undefined,
+      cause:
+        error._tag === "CommandFailed" ? (error.stderr ?? causeMessage(error.cause)) : undefined,
       message: error.message,
       type: error._tag,
     },
