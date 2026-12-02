@@ -539,22 +539,27 @@ const saveRemoteState = Effect.fn("saveRemoteState")(function* (options: SavedRe
         }),
     ),
   );
+  const tempPath = `${paths.remoteStatePath}.tmp`;
   yield* fs
-    .remove(paths.remoteStatePath, { force: true })
+    .remove(tempPath, { force: true })
     .pipe(
       Effect.mapError(
-        (cause) =>
-          new FileSystemFailure({ cause, operation: "remove", path: paths.remoteStatePath }),
+        (cause) => new FileSystemFailure({ cause, operation: "remove", path: tempPath }),
       ),
     );
   yield* fs
-    .writeFileString(paths.remoteStatePath, `${JSON.stringify(state, null, 2)}\n`, {
-      mode: 0o600,
-    })
+    .writeFileString(tempPath, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 })
+    .pipe(
+      Effect.mapError(
+        (cause) => new FileSystemFailure({ cause, operation: "write", path: tempPath }),
+      ),
+    );
+  yield* fs
+    .rename(tempPath, paths.remoteStatePath)
     .pipe(
       Effect.mapError(
         (cause) =>
-          new FileSystemFailure({ cause, operation: "write", path: paths.remoteStatePath }),
+          new FileSystemFailure({ cause, operation: "rename", path: paths.remoteStatePath }),
       ),
     );
 });

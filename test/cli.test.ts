@@ -45,12 +45,15 @@ const tempDir = (prefix: string) => {
   return dir;
 };
 
+const withoutTaiznEnv = (source: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(source).filter(([key]) => !key.startsWith("TAIZN_")));
+
 const spawnTaizn = (args: Array<string>, cwd = process.cwd(), env: NodeJS.ProcessEnv = {}) =>
   spawnSync(process.execPath, [cliPath, ...args], {
     cwd,
     encoding: "utf8",
     env: {
-      ...process.env,
+      ...withoutTaiznEnv(process.env),
       ...env,
     },
   });
@@ -69,7 +72,7 @@ const runTaiznInProcess = async (
   const system = Layer.succeed(TaiznSystem)({
     canRunX86_64: Effect.succeed(canRunX86_64),
     cwd: Effect.sync(() => realpathSync(cwd)),
-    env: Effect.succeed({ ...process.env, ...env }),
+    env: Effect.succeed({ ...withoutTaiznEnv(process.env), ...env }),
     homeDir: Effect.sync(() => env.HOME ?? homedir()),
     loadEnvFile: () => Effect.void,
     platform: Effect.succeed(platform),
@@ -872,6 +875,16 @@ describe("taizn cli", () => {
     assert.deepStrictEqual(call.taiznKeys, []);
     assert.include(call.args, "author-secret");
     assert.include(call.args, "dist-secret");
+
+    const blankDist = await runTaiznInProcess(["profile"], dir, {
+      TAIZN_CERT_PASSWORD: "author-secret",
+      TAIZN_DIST_PASSWORD: "",
+      TAIZN_TIZEN_CLI: join(dir, "fake-tizen.mjs"),
+    });
+
+    assert.strictEqual(blankDist.status, 0);
+    const blankDistCall = JSON.parse(readFileSync(join(dir, "profile-call.json"), "utf8"));
+    assert.strictEqual(blankDistCall.args[blankDistCall.args.indexOf("-dp") + 1], "author-secret");
 
     chmodSync(join(dir, "fake-tizen.mjs"), 0o644);
 
