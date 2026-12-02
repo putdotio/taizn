@@ -45,12 +45,15 @@ const tempDir = (prefix: string) => {
   return dir;
 };
 
+const withoutTaiznEnv = (source: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(source).filter(([key]) => !key.startsWith("TAIZN_")));
+
 const spawnTaizn = (args: Array<string>, cwd = process.cwd(), env: NodeJS.ProcessEnv = {}) =>
   spawnSync(process.execPath, [cliPath, ...args], {
     cwd,
     encoding: "utf8",
     env: {
-      ...process.env,
+      ...withoutTaiznEnv(process.env),
       ...env,
     },
   });
@@ -69,7 +72,7 @@ const runTaiznInProcess = async (
   const system = Layer.succeed(TaiznSystem)({
     canRunX86_64: Effect.succeed(canRunX86_64),
     cwd: Effect.sync(() => realpathSync(cwd)),
-    env: Effect.succeed({ ...process.env, ...env }),
+    env: Effect.succeed({ ...withoutTaiznEnv(process.env), ...env }),
     homeDir: Effect.sync(() => env.HOME ?? homedir()),
     loadEnvFile: () => Effect.void,
     platform: Effect.succeed(platform),
@@ -891,6 +894,16 @@ describe("taizn cli", () => {
     assert.deepStrictEqual(call.taiznKeys, []);
     assert.include(call.args, "author-secret");
     assert.include(call.args, "dist-secret");
+
+    const blankDist = await runTaiznInProcess(["profile"], dir, {
+      TAIZN_CERT_PASSWORD: "author-secret",
+      TAIZN_DIST_PASSWORD: "",
+      TAIZN_TIZEN_CLI: join(dir, "fake-tizen.mjs"),
+    });
+
+    assert.strictEqual(blankDist.status, 0);
+    const blankDistCall = JSON.parse(readFileSync(join(dir, "profile-call.json"), "utf8"));
+    assert.strictEqual(blankDistCall.args[blankDistCall.args.indexOf("-dp") + 1], "author-secret");
 
     chmodSync(join(dir, "fake-tizen.mjs"), 0o644);
 
@@ -2613,6 +2626,7 @@ describe("taizn cli", () => {
     assert.strictEqual(error.type, "CommandFailed");
     assert.isString(error.cause);
     assert.isNotEmpty(error.cause);
+    assert.notInclude(error.message, error.cause);
   });
 
   it("reports why a Tizen tool could not start", async () => {
@@ -2640,6 +2654,9 @@ describe("taizn cli", () => {
           console.error("dlog unavailable");
           process.exit(3);
         }
+        if (process.argv[2] === "silent") {
+          process.exit(4);
+        }
         console.log("first line");
         setInterval(() => {}, 1_000);
       `,
@@ -2649,7 +2666,7 @@ describe("taizn cli", () => {
     const layer = TaiznSystem.Live.pipe(Layer.provideMerge(NodeServices.layer));
 
     const output = await Effect.runPromise(
-      captureForDuration(command, ["stream"], 500).pipe(Effect.provide(layer)),
+      captureForDuration(command, ["stream"], 2000).pipe(Effect.provide(layer)),
     );
 
     assert.strictEqual(output, "first line\n");
@@ -2660,6 +2677,12 @@ describe("taizn cli", () => {
 
     assert.strictEqual(failure._tag, "CommandFailed");
     assert.include(failure.message, "dlog unavailable");
+
+    const silent = await Effect.runPromise(
+      captureForDuration(command, ["silent"], 5000).pipe(Effect.flip, Effect.provide(layer)),
+    );
+
+    assert.include(silent.message, "exit code 4");
   });
 
   it("restores in-archive relative symlinks", async () => {

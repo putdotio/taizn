@@ -71,12 +71,27 @@ export class CommandFailed extends Schema.TaggedError<CommandFailed>()("CommandF
   command: Schema.String,
   args: Schema.Array(Schema.String),
   cause: Schema.optionalKey(Schema.Defect()),
+  exitCode: Schema.optionalKey(Schema.Number),
+  signal: Schema.optionalKey(Schema.String),
   stderr: Schema.optionalKey(Schema.String),
 }) {
-  override get message(): string {
-    const detail = this.stderr ?? causeMessage(this.cause);
+  get summary(): string {
+    return `Command failed: ${this.command} ${this.args.join(" ")}`;
+  }
 
-    return `Command failed: ${this.command} ${this.args.join(" ")}${detail ? `\n${detail}` : ""}`;
+  get detail(): string | undefined {
+    return (
+      this.stderr ??
+      causeMessage(this.cause) ??
+      (this.signal === undefined ? undefined : `killed by ${this.signal}`) ??
+      (this.exitCode === undefined ? undefined : `exit code ${this.exitCode}`)
+    );
+  }
+
+  override get message(): string {
+    const detail = this.detail;
+
+    return `${this.summary}${detail ? `\n${detail}` : ""}`;
   }
 }
 
@@ -147,7 +162,9 @@ export class MissingPassword extends Schema.TaggedError<MissingPassword>()("Miss
 
 export class SecretReadInterrupted extends Schema.TaggedError<SecretReadInterrupted>()(
   "SecretReadInterrupted",
-  {},
+  {
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
 ) {
   override get message(): string {
     return "Secret prompt interrupted.";
@@ -381,9 +398,8 @@ export const renderError = (error: TaiznError) => error.message;
 export const renderErrorJson = (error: TaiznError) =>
   JSON.stringify({
     error: {
-      cause:
-        error._tag === "CommandFailed" ? (error.stderr ?? causeMessage(error.cause)) : undefined,
-      message: error.message,
+      cause: error._tag === "CommandFailed" ? error.detail : undefined,
+      message: error._tag === "CommandFailed" ? error.summary : error.message,
       type: error._tag,
     },
     ok: false,

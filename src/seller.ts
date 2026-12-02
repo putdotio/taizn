@@ -15,7 +15,7 @@ import {
   SellerSessionNotFound,
 } from "./errors.js";
 import { emitResult, readJsonFile, writeJsonArtifact } from "./io.js";
-import { getPaths, TaiznSystem } from "./runtime.js";
+import { baseChildEnv, getPaths, TaiznSystem } from "./runtime.js";
 
 const SELLER_APPLICATIONS_URL = "https://seller.samsungapps.com/tv/tizen-application";
 const SELLER_LOGIN_URL = "https://seller.samsungapps.com/tv/";
@@ -117,10 +117,11 @@ export const loginSeller = Effect.fn("loginSeller")(function* (
         FileSystemFailure.make({ cause, operation: "mkdir", path: paths.sellerProfileDir }),
       ),
     );
+  const childEnv = yield* baseChildEnv();
   let stateWritten = false;
   yield* Effect.acquireUseRelease(
     Effect.tryPromise({
-      try: () => launchBrowser(browser, args, platform),
+      try: () => launchBrowser(browser, args, platform, childEnv),
       catch: (cause) => SellerBrowserConnectionFailed.make({ cause, target: browser }),
     }),
     (child) =>
@@ -233,10 +234,16 @@ export const sellerBrowserArgs = (profileDir: string) => [
   SELLER_LOGIN_URL,
 ];
 
-const launchBrowser = (browser: string, args: ReadonlyArray<string>, platform: NodeJS.Platform) =>
+const launchBrowser = (
+  browser: string,
+  args: ReadonlyArray<string>,
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+) =>
   new Promise<ChildProcess>((resolve, reject) => {
     const child = spawn(browser, args, {
       detached: platform !== "win32",
+      env,
       stdio: "ignore",
     });
 
