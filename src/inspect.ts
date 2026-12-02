@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { inflateRawSync } from "node:zlib";
-import { Console, DateTime, Effect, FileSystem } from "effect";
+import { DateTime, Effect, FileSystem } from "effect";
 import { SaxesParser } from "saxes";
 import type { SaxesTagNS } from "saxes";
 import type { TaiznContext } from "./context.js";
 import { extractAssetUrls, readConfiguredIndexHtml } from "./assets.js";
 import { FileSystemFailure, InvalidInput } from "./errors.js";
-import { jsonForOutput, writeJsonArtifact } from "./io.js";
+import { emitResult } from "./io.js";
 import { requireFile } from "./runtime.js";
 
 type InspectOptions = {
@@ -79,26 +79,14 @@ export const inspectWidgetArchive = Effect.fn("inspectWidgetArchive")(function* 
     manifest: payload.manifest,
   };
 
-  if (options.artifact) {
-    yield* writeJsonArtifact(options.artifact, result);
-  }
-
-  if (options.json) {
-    yield* Console.log(yield* jsonForOutput(result, { fields: options.fields }));
-
-    return;
-  }
-
-  yield* Console.log(`Widget archive: ${basename(path)}`);
-  yield* Console.log(`entries: ${entries.length}`);
-
-  if (result.config?.applicationId) {
-    yield* Console.log(`application_id: ${result.config.applicationId}`);
-  }
-
-  if (result.config?.packageId) {
-    yield* Console.log(`package_id: ${result.config.packageId}`);
-  }
+  yield* emitResult(result, options, {
+    lines: () => [
+      `Widget archive: ${basename(path)}`,
+      `entries: ${entries.length}`,
+      ...(result.config?.applicationId ? [`application_id: ${result.config.applicationId}`] : []),
+      ...(result.config?.packageId ? [`package_id: ${result.config.packageId}`] : []),
+    ],
+  });
 });
 
 export const prepareSubmission = Effect.fn("prepareSubmission")(function* (
@@ -108,34 +96,19 @@ export const prepareSubmission = Effect.fn("prepareSubmission")(function* (
   const { payload } = yield* readWidgetArchive(path);
   const manifest = payload.manifest;
 
-  if (options.artifact) {
-    yield* writeJsonArtifact(options.artifact, manifest);
-  }
-
-  if (options.json) {
-    yield* Console.log(yield* jsonForOutput(manifest, { fields: options.fields }));
-
-    return;
-  }
-
-  yield* Console.log(`Submission manifest: ${manifest.file.name}`);
-  yield* Console.log(`size: ${manifest.file.size}`);
-  yield* Console.log(`sha256: ${manifest.file.sha256}`);
-
-  if (manifest.widget.applicationId) {
-    yield* Console.log(`application_id: ${manifest.widget.applicationId}`);
-  }
-
-  if (manifest.widget.version) {
-    yield* Console.log(`version: ${manifest.widget.version}`);
-  }
-
-  yield* Console.log(
-    `author_signature: ${manifest.signatures.authorPresent ? "present" : "missing"}`,
-  );
-  yield* Console.log(
-    `distributor_signature: ${manifest.signatures.distributorPresent ? "present" : "missing"}`,
-  );
+  yield* emitResult(manifest, options, {
+    lines: () => [
+      `Submission manifest: ${manifest.file.name}`,
+      `size: ${manifest.file.size}`,
+      `sha256: ${manifest.file.sha256}`,
+      ...(manifest.widget.applicationId
+        ? [`application_id: ${manifest.widget.applicationId}`]
+        : []),
+      ...(manifest.widget.version ? [`version: ${manifest.widget.version}`] : []),
+      `author_signature: ${manifest.signatures.authorPresent ? "present" : "missing"}`,
+      `distributor_signature: ${manifest.signatures.distributorPresent ? "present" : "missing"}`,
+    ],
+  });
 });
 
 export const validateSubmission = Effect.fn("validateSubmission")(function* (
@@ -169,30 +142,14 @@ export const validateSubmission = Effect.fn("validateSubmission")(function* (
     validatedAt: DateTime.formatIso(now),
   };
 
-  if (options.artifact) {
-    yield* writeJsonArtifact(options.artifact, result);
-  }
-
-  if (options.json) {
-    yield* Console.log(yield* jsonForOutput(result, { fields: options.fields }));
-
-    if (!result.ok) {
-      return yield* new InvalidInput({
-        details: problems.join("; "),
-        label: "submission validation",
-      });
-    }
-
-    return;
-  }
-
-  yield* Console.log(result.ok ? "Submission validation: ok" : "Submission validation: failed");
-  yield* Console.log(`variant: ${env.variant}`);
-  yield* Console.log(`hosted_assets: ${hostedAssets.length}`);
-
-  for (const problem of problems) {
-    yield* Console.log(`- ${problem}`);
-  }
+  yield* emitResult(result, options, {
+    lines: () => [
+      result.ok ? "Submission validation: ok" : "Submission validation: failed",
+      `variant: ${env.variant}`,
+      `hosted_assets: ${hostedAssets.length}`,
+      ...problems.map((problem) => `- ${problem}`),
+    ],
+  });
 
   if (!result.ok) {
     return yield* new InvalidInput({

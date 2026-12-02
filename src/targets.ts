@@ -1,7 +1,7 @@
-import { Console, Effect, FileSystem, Schema } from "effect";
+import { Effect, FileSystem, Schema } from "effect";
 import type { TaiznEnv } from "./env.js";
 import { FileSystemFailure, InvalidJson } from "./errors.js";
-import { jsonForOutput, readJsonFile, writeJsonArtifact } from "./io.js";
+import { emitResult, readJsonFile } from "./io.js";
 import { getPaths } from "./runtime.js";
 import { listTizenTargets } from "./tizen.js";
 
@@ -41,35 +41,18 @@ export const listTargets = Effect.fn("listTargets")(function* (
     },
   };
 
-  if (options.artifact) {
-    yield* writeJsonArtifact(options.artifact, result);
-  }
-
-  if (options.json) {
-    yield* Console.log(yield* jsonForOutput(result, { fields: options.fields }));
-
-    return;
-  }
-
-  yield* Console.log("Tizen targets:");
-
-  if (connected.length === 0) {
-    yield* Console.log("- connected: none");
-  }
-
-  for (const target of connected) {
-    yield* Console.log(`- connected: ${target.id}${target.label ? ` (${target.label})` : ""}`);
-  }
-
-  if (aliases.length === 0) {
-    yield* Console.log("- aliases: none");
-
-    return;
-  }
-
-  for (const alias of aliases) {
-    yield* Console.log(`- ${alias.alias}: ${alias.target}`);
-  }
+  yield* emitResult(result, options, {
+    lines: () => [
+      "Tizen targets:",
+      ...(connected.length === 0 ? ["- connected: none"] : []),
+      ...connected.map(
+        (target) => `- connected: ${target.id}${target.label ? ` (${target.label})` : ""}`,
+      ),
+      ...(aliases.length === 0
+        ? ["- aliases: none"]
+        : aliases.map((alias) => `- ${alias.alias}: ${alias.target}`)),
+    ],
+  });
 });
 
 export const showCurrentTarget = Effect.fn("showCurrentTarget")(function* (
@@ -85,22 +68,13 @@ export const showCurrentTarget = Effect.fn("showCurrentTarget")(function* (
     tvHost: env.tvHost ?? alias?.tvHost,
   };
 
-  if (options.artifact) {
-    yield* writeJsonArtifact(options.artifact, result);
-  }
-
-  if (options.json) {
-    yield* Console.log(yield* jsonForOutput(result, { fields: options.fields }));
-
-    return;
-  }
-
-  yield* Console.log(`target: ${result.target ?? "unset"}`);
-  yield* Console.log(`tv_host: ${result.tvHost ?? "unset"}`);
-
-  if (result.alias) {
-    yield* Console.log(`alias: ${result.alias}`);
-  }
+  yield* emitResult(result, options, {
+    lines: ({ alias: aliasName, target, tvHost }) => [
+      `target: ${target ?? "unset"}`,
+      `tv_host: ${tvHost ?? "unset"}`,
+      ...(aliasName ? [`alias: ${aliasName}`] : []),
+    ],
+  });
 });
 
 const readTargetsFile = Effect.fn("readTargetsFile")(function* () {

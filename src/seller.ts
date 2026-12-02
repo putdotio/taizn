@@ -14,7 +14,7 @@ import {
   SellerPortalProtocolError,
   SellerSessionNotFound,
 } from "./errors.js";
-import { jsonForOutput, readJsonFile, writeJsonArtifact } from "./io.js";
+import { emitResult, readJsonFile, writeJsonArtifact } from "./io.js";
 import { getPaths, TaiznSystem } from "./runtime.js";
 
 const SELLER_APPLICATIONS_URL = "https://seller.samsungapps.com/tv/tizen-application";
@@ -176,27 +176,15 @@ export const listSellerApplications = Effect.fn("listSellerApplications")(functi
 
   const result = yield* readSellerApplications(target);
 
-  if (options.artifact) {
-    yield* writeJsonArtifact(options.artifact, result);
-  }
-
-  if (options.json) {
-    yield* Console.log(yield* jsonForOutput(result, { fields: options.fields }));
-
-    return;
-  }
-
-  if (result.applications.length === 0) {
-    yield* Console.log("Seller Office applications: none");
-
-    return;
-  }
-
-  for (const application of result.applications) {
-    yield* Console.log(
-      `${application.name} (${application.sellerAppId}) — ${application.status}${application.updatedAt ? ` — ${application.updatedAt}` : ""}`,
-    );
-  }
+  yield* emitResult(result, options, {
+    lines: ({ applications }) =>
+      applications.length === 0
+        ? ["Seller Office applications: none"]
+        : applications.map(
+            (application) =>
+              `${application.name} (${application.sellerAppId}) — ${application.status}${application.updatedAt ? ` — ${application.updatedAt}` : ""}`,
+          ),
+  });
 });
 
 const resolveSellerBrowser = Effect.fn("resolveSellerBrowser")(function* (env: TaiznEnv) {
