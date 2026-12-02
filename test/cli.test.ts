@@ -286,15 +286,23 @@ describe("taizn cli", () => {
 
   it("sends each Seller Office evaluation retry as a new CDP request", async () => {
     const dir = tempDir("taizn-seller-retry-");
-    const fixture = await startFakeSellerBrowser(dir, { applications: [], state: "ready" }, [], 2);
+    const fixture = await startFakeSellerBrowser(dir, { applications: [], state: "ready" }, [], 11);
+    const warnings: Array<string> = [];
+    const onWarning = (warning: Error) => warnings.push(warning.name);
+    process.on("warning", onWarning);
 
     try {
       const result = await runTaiznInProcess(["seller", "apps", "list", "--json"], dir);
+      await new Promise((resolve) => {
+        setImmediate(resolve);
+      });
 
       assert.strictEqual(result.status, 0);
-      assert.strictEqual(fixture.evaluateIds.length, 3);
-      assert.strictEqual(new Set(fixture.evaluateIds).size, 3);
+      assert.strictEqual(fixture.evaluateIds.length, 12);
+      assert.strictEqual(new Set(fixture.evaluateIds).size, 12);
+      assert.deepStrictEqual(warnings, []);
     } finally {
+      process.off("warning", onWarning);
       fixture.close();
     }
   });
