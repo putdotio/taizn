@@ -141,7 +141,9 @@ export class MissingPassword extends Schema.TaggedError<MissingPassword>()("Miss
 
 export class SecretReadInterrupted extends Schema.TaggedError<SecretReadInterrupted>()(
   "SecretReadInterrupted",
-  {},
+  {
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
 ) {
   override get message(): string {
     return "Secret prompt interrupted.";

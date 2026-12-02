@@ -71,7 +71,7 @@ export class TaiznSystem extends Context.Service<
           process.stdin.isTTY
             ? Prompt.run(Prompt.Hidden({ message: prompt })).pipe(
                 Effect.map(Option.some),
-                Effect.mapError(() => new SecretReadInterrupted({})),
+                Effect.mapError((cause) => new SecretReadInterrupted({ cause })),
                 Effect.provideContext(promptContext),
               )
             : Effect.succeedNone,
