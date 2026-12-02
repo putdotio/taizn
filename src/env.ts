@@ -44,8 +44,8 @@ export const loadEnv = Effect.fn("loadEnv")(function* () {
 
   const raw = yield* Schema.decodeUnknownEffect(RawTaiznEnv)(
     {
-      certPassword: env.TAIZN_CERT_PASSWORD,
-      distPassword: env.TAIZN_DIST_PASSWORD,
+      certPassword: nonEmpty(env.TAIZN_CERT_PASSWORD),
+      distPassword: nonEmpty(env.TAIZN_DIST_PASSWORD),
       sdb: env.TAIZN_SDB,
       sellerBrowser: env.TAIZN_SELLER_BROWSER,
       target: env.TAIZN_TARGET,
@@ -56,7 +56,7 @@ export const loadEnv = Effect.fn("loadEnv")(function* () {
       tvPort: env.TAIZN_TV_PORT,
       tvProtocol: env.TAIZN_TV_PROTOCOL,
       tvTimeoutMs: env.TAIZN_TV_TIMEOUT_MS,
-      tvToken: env.TAIZN_TV_TOKEN,
+      tvToken: nonEmpty(env.TAIZN_TV_TOKEN),
       variant: env.TAIZN_VARIANT,
     },
     { errors: "all" },
@@ -80,6 +80,8 @@ export const loadEnv = Effect.fn("loadEnv")(function* () {
     variant: raw.variant ?? "development",
   });
 });
+
+const nonEmpty = (value: string | undefined) => (value === "" ? undefined : value);
 
 const parseTvPort = Effect.fn("parseTvPort")(function* (value: string) {
   return yield* parsePort(value, "TAIZN_TV_PORT");

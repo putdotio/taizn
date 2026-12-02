@@ -24,7 +24,7 @@ import {
   SellerSessionNotFound,
 } from "./errors.js";
 import { emitResult, readJsonFile, writeJsonArtifact } from "./io.js";
-import { getPaths, TaiznSystem } from "./runtime.js";
+import { baseChildEnv, getPaths, TaiznSystem } from "./runtime.js";
 
 const SELLER_APPLICATIONS_URL = "https://seller.samsungapps.com/tv/tizen-application";
 const SELLER_LOGIN_URL = "https://seller.samsungapps.com/tv/";
@@ -135,10 +135,11 @@ export const loginSeller = Effect.fn("loginSeller")(function* (
         FileSystemFailure.make({ cause, operation: "mkdir", path: paths.sellerProfileDir }),
       ),
     );
+  const childEnv = yield* baseChildEnv();
   let stateWritten = false;
   yield* Effect.acquireUseRelease(
     Effect.tryPromise({
-      try: () => launchBrowser(browser, args, platform),
+      try: () => launchBrowser(browser, args, platform, childEnv),
       catch: (cause) => SellerBrowserConnectionFailed.make({ cause, target: browser }),
     }),
     (child) =>
@@ -251,10 +252,16 @@ export const sellerBrowserArgs = (profileDir: string) => [
   SELLER_LOGIN_URL,
 ];
 
-const launchBrowser = (browser: string, args: ReadonlyArray<string>, platform: NodeJS.Platform) =>
+const launchBrowser = (
+  browser: string,
+  args: ReadonlyArray<string>,
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+) =>
   new Promise<ChildProcess>((resolve, reject) => {
     const child = spawn(browser, args, {
       detached: platform !== "win32",
+      env,
       stdio: "ignore",
     });
 
@@ -531,11 +538,7 @@ const findBrowserPage = Effect.fn("findBrowserPage")(function* (target: string) 
     catch: connectionFailed,
   });
 
-  const targets = yield* decodeCdpTargets(body).pipe(
-    Effect.mapError((cause) =>
-      SellerPortalProtocolError.make({ cause, details: "invalid DevTools target list" }),
-    ),
-  );
+  const targets = yield* decodeCdpTargets(body).pipe(Effect.mapError(connectionFailed));
 
   const pages = targets.filter((candidate) => candidate.type === "page");
 
@@ -565,29 +568,39 @@ const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
   const connectionFailed = (cause: unknown) =>
     SellerBrowserConnectionFailed.make({ cause, target });
 
+  let socketError: Error | undefined;
+
   const socket = yield* Effect.acquireRelease(
-    Effect.callback<WebSocket, SellerBrowserConnectionFailed>((resume) => {
-      const socket = new WebSocket(url, { handshakeTimeout: SELLER_TIMEOUT_MS });
+    Effect.try({
+      try: () => new WebSocket(url, { handshakeTimeout: SELLER_TIMEOUT_MS }),
+      catch: connectionFailed,
+    }).pipe(
+      Effect.flatMap((socket) =>
+        Effect.callback<WebSocket, SellerBrowserConnectionFailed>((resume) => {
+          const onOpen = () => {
+            socket.off("error", onError);
+            socket.on("error", (cause) => {
+              socketError = cause;
+            });
+            resume(Effect.succeed(socket));
+          };
 
-      const onOpen = () => {
-        socket.off("error", onError);
-        socket.on("error", () => {});
-        resume(Effect.succeed(socket));
-      };
+          const onError = (cause: Error) => {
+            socket.off("open", onOpen);
+            resume(Effect.fail(connectionFailed(cause)));
+          };
 
-      const onError = (cause: Error) => {
-        socket.off("open", onOpen);
-        resume(Effect.fail(connectionFailed(cause)));
-      };
+          socket.once("open", onOpen);
+          socket.once("error", onError);
 
-      socket.once("open", onOpen);
-      socket.once("error", onError);
-
-      return Effect.sync(() => {
-        socket.off("open", onOpen);
-        socket.terminate();
-      });
-    }),
+          return Effect.sync(() => {
+            socket.off("open", onOpen);
+            socket.terminate();
+          });
+        }),
+      ),
+      Effect.interruptible,
+    ),
     (socket) => Effect.sync(() => socket.close()),
   );
 
@@ -628,7 +641,11 @@ const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
         };
 
         const onClose = () => {
-          resume(Effect.fail(connectionFailed(new Error("DevTools websocket closed"))));
+          resume(
+            Effect.fail(
+              connectionFailed(new Error("DevTools websocket closed", { cause: socketError })),
+            ),
+          );
         };
 
         socket.on("message", onMessage);
