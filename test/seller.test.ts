@@ -6,18 +6,11 @@ import { runInNewContext } from "node:vm";
 import { NodeServices } from "@effect/platform-node";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
-import {
-  SellerAuthenticationRequired,
-  SellerBrowserConnectionFailed,
-  SellerPortalDrift,
-  SellerPortalProtocolError,
-  SellerSessionNotFound,
-} from "../src/errors.js";
+import { SellerPortalProtocolError, SellerSessionNotFound } from "../src/errors.js";
 import { TaiznSystem } from "../src/runtime.js";
 import {
   decodeSellerExtraction,
   defaultSellerBrowser,
-  normalizeSellerError,
   readSellerBrowserState,
   SELLER_APPLICATIONS_EXPRESSION,
   sellerBrowserArgs,
@@ -118,22 +111,6 @@ const sellerStateFixture = (state?: string) => {
   return dir;
 };
 
-const withPlatform = (platform: NodeJS.Platform, run: () => void) => {
-  const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
-
-  if (!descriptor) {
-    throw new Error("process.platform descriptor not found");
-  }
-
-  Object.defineProperty(process, "platform", { configurable: true, value: platform });
-
-  try {
-    run();
-  } finally {
-    Object.defineProperty(process, "platform", descriptor);
-  }
-};
-
 describe("seller applications extraction", () => {
   it("reports signedOut on the Samsung login path", () => {
     assert.deepStrictEqual(evaluateSellerPage("/tv/login"), { state: "signedOut" });
@@ -227,70 +204,51 @@ describe("seller applications extraction", () => {
     });
   });
 
-  it("produces payloads that satisfy the extraction schema", () => {
-    const raw = {
-      result: {
-        value: evaluateSellerPage("/tv/tizen-application", {
-          cards: [
-            makeCard({
-              identity: ["Example App", "1234567890123"],
-              status: ["For Sale", "|", "2026-01-02"],
-              type: "Web",
-            }),
-          ],
-          headings: ["Applications"],
-        }),
-      },
-    };
+  it.effect("produces payloads that satisfy the extraction schema", () =>
+    Effect.gen(function* () {
+      const raw = {
+        result: {
+          value: evaluateSellerPage("/tv/tizen-application", {
+            cards: [
+              makeCard({
+                identity: ["Example App", "1234567890123"],
+                status: ["For Sale", "|", "2026-01-02"],
+                type: "Web",
+              }),
+            ],
+            headings: ["Applications"],
+          }),
+        },
+      };
 
-    const extraction = decodeSellerExtraction(raw);
+      const extraction = yield* decodeSellerExtraction(raw);
 
-    assert.strictEqual(extraction.state, "ready");
-    assert.strictEqual(extraction.applications?.length, 1);
-    assert.strictEqual(extraction.applications?.[0]?.sellerAppId, "1234567890123");
-  });
+      assert.strictEqual(extraction.state, "ready");
+      assert.strictEqual(extraction.applications?.length, 1);
+      assert.strictEqual(extraction.applications?.[0]?.sellerAppId, "1234567890123");
+    }),
+  );
 });
 
 describe("decodeSellerExtraction", () => {
-  it("rejects malformed evaluation payloads", () => {
-    try {
-      decodeSellerExtraction({ nonsense: true });
-      assert.fail("expected decodeSellerExtraction to throw");
-    } catch (error) {
-      assert.instanceOf(error, SellerPortalProtocolError);
+  it.effect("rejects malformed evaluation payloads", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(decodeSellerExtraction({ nonsense: true }));
+
+      assert.strictEqual(error._tag, "SellerPortalProtocolError");
       assert.strictEqual(error.details, "invalid sanitized application result");
-    }
-  });
+    }),
+  );
 
-  it("rejects values outside the extraction contract", () => {
-    try {
-      decodeSellerExtraction({ result: { value: { state: "exploded" } } });
-      assert.fail("expected decodeSellerExtraction to throw");
-    } catch (error) {
-      assert.instanceOf(error, SellerPortalProtocolError);
-    }
-  });
-});
+  it.effect("rejects values outside the extraction contract", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        decodeSellerExtraction({ result: { value: { state: "exploded" } } }),
+      );
 
-describe("normalizeSellerError", () => {
-  it("passes portal errors through unchanged", () => {
-    const authentication = SellerAuthenticationRequired.make({});
-    const drift = SellerPortalDrift.make({ details: "layout changed" });
-    const protocol = SellerPortalProtocolError.make({ details: "bad response" });
-
-    assert.strictEqual(normalizeSellerError(authentication, "http://127.0.0.1:1"), authentication);
-    assert.strictEqual(normalizeSellerError(drift, "http://127.0.0.1:1"), drift);
-    assert.strictEqual(normalizeSellerError(protocol, "http://127.0.0.1:1"), protocol);
-  });
-
-  it("wraps unknown causes as browser connection failures", () => {
-    const cause = new Error("socket hang up");
-    const normalized = normalizeSellerError(cause, "http://127.0.0.1:9222");
-
-    assert.instanceOf(normalized, SellerBrowserConnectionFailed);
-    assert.strictEqual(normalized.target, "http://127.0.0.1:9222");
-    assert.strictEqual(normalized.cause, cause);
-  });
+      assert.strictEqual(error._tag, "SellerPortalProtocolError");
+    }),
+  );
 });
 
 describe("seller browser launch construction", () => {
@@ -306,21 +264,15 @@ describe("seller browser launch construction", () => {
   });
 
   it("picks the platform default Chrome binary", () => {
-    withPlatform("darwin", () => {
-      assert.strictEqual(
-        defaultSellerBrowser(),
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-      );
-    });
-    withPlatform("win32", () => {
-      assert.strictEqual(
-        defaultSellerBrowser(),
-        String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
-      );
-    });
-    withPlatform("linux", () => {
-      assert.strictEqual(defaultSellerBrowser(), "google-chrome");
-    });
+    assert.strictEqual(
+      defaultSellerBrowser("darwin"),
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    );
+    assert.strictEqual(
+      defaultSellerBrowser("win32"),
+      String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
+    );
+    assert.strictEqual(defaultSellerBrowser("linux"), "google-chrome");
   });
 });
 

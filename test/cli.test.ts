@@ -199,6 +199,25 @@ describe("taizn cli", () => {
     });
   });
 
+  it("picks the Seller Office browser for the host platform", async () => {
+    const dir = tempDir("taizn-seller-platform-");
+
+    const result = await runTaiznInProcess(
+      ["seller", "login", "--dry-run", "--json"],
+      dir,
+      { TAIZN_SELLER_BROWSER: undefined },
+      30_000,
+      true,
+      "win32",
+    );
+
+    assert.strictEqual(result.status, 0);
+    assert.strictEqual(
+      JSON.parse(result.stdout).browser,
+      String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
+    );
+  });
+
   it("reports a missing Seller Office browser session as structured JSON", async () => {
     const dir = tempDir("taizn-seller-missing-");
     const result = await runTaiznInProcess(["seller", "apps", "list", "--json"], dir);

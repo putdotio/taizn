@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { isAbsolute } from "node:path";
-import { Console, Effect, Exit, FileSystem, Result, Schema } from "effect";
+import { Console, Effect, Exit, FileSystem, Result, Schedule, Schema } from "effect";
 import WebSocket from "ws";
 import type { TaiznEnv } from "./env.js";
 import {
@@ -15,7 +15,7 @@ import {
   SellerSessionNotFound,
 } from "./errors.js";
 import { jsonForOutput, readJsonFile, writeJsonArtifact } from "./io.js";
-import { getPaths } from "./runtime.js";
+import { getPaths, TaiznSystem } from "./runtime.js";
 
 const SELLER_APPLICATIONS_URL = "https://seller.samsungapps.com/tv/tizen-application";
 const SELLER_LOGIN_URL = "https://seller.samsungapps.com/tv/";
@@ -84,19 +84,13 @@ type SellerLoginOptions = {
   readonly json?: boolean;
 };
 
-type SellerError =
-  | SellerAuthenticationRequired
-  | SellerBrowserConnectionFailed
-  | SellerBrowserNotFound
-  | SellerPortalDrift
-  | SellerPortalProtocolError
-  | SellerSessionNotFound;
-
 export const loginSeller = Effect.fn("loginSeller")(function* (
   env: TaiznEnv,
   options: SellerLoginOptions = {},
 ) {
   const paths = yield* getPaths();
+  const system = yield* TaiznSystem;
+  const platform = yield* system.platform;
   const browser = yield* resolveSellerBrowser(env);
   const args = sellerBrowserArgs(paths.sellerProfileDir);
 
@@ -126,7 +120,7 @@ export const loginSeller = Effect.fn("loginSeller")(function* (
   let stateWritten = false;
   yield* Effect.acquireUseRelease(
     Effect.tryPromise({
-      try: () => launchBrowser(browser, args),
+      try: () => launchBrowser(browser, args, platform),
       catch: (cause) => SellerBrowserConnectionFailed.make({ cause, target: browser }),
     }),
     (child) =>
@@ -159,7 +153,7 @@ export const loginSeller = Effect.fn("loginSeller")(function* (
             ).pipe(Effect.result);
 
             const browserCleanup = yield* Effect.tryPromise({
-              try: () => stopBrowser(child),
+              try: () => stopBrowser(child, platform),
               catch: (cause) => SellerBrowserConnectionFailed.make({ cause, target: browser }),
             }).pipe(Effect.result);
 
@@ -180,10 +174,7 @@ export const listSellerApplications = Effect.fn("listSellerApplications")(functi
   const state = yield* readSellerBrowserState();
   const target = `http://127.0.0.1:${state.port}`;
 
-  const result = yield* Effect.tryPromise({
-    try: () => readSellerApplications(target),
-    catch: (cause) => normalizeSellerError(cause, target),
-  });
+  const result = yield* readSellerApplications(target);
 
   if (options.artifact) {
     yield* writeJsonArtifact(options.artifact, result);
@@ -209,7 +200,8 @@ export const listSellerApplications = Effect.fn("listSellerApplications")(functi
 });
 
 const resolveSellerBrowser = Effect.fn("resolveSellerBrowser")(function* (env: TaiznEnv) {
-  const browser = env.sellerBrowser ?? defaultSellerBrowser();
+  const system = yield* TaiznSystem;
+  const browser = env.sellerBrowser ?? defaultSellerBrowser(yield* system.platform);
 
   if (!isAbsolute(browser)) {
     return browser;
@@ -232,12 +224,12 @@ const resolveSellerBrowser = Effect.fn("resolveSellerBrowser")(function* (env: T
   return browser;
 });
 
-export const defaultSellerBrowser = () => {
-  if (process.platform === "darwin") {
+export const defaultSellerBrowser = (platform: NodeJS.Platform) => {
+  if (platform === "darwin") {
     return "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   }
 
-  if (process.platform === "win32") {
+  if (platform === "win32") {
     return String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`;
   }
 
@@ -253,10 +245,10 @@ export const sellerBrowserArgs = (profileDir: string) => [
   SELLER_LOGIN_URL,
 ];
 
-const launchBrowser = (browser: string, args: ReadonlyArray<string>) =>
+const launchBrowser = (browser: string, args: ReadonlyArray<string>, platform: NodeJS.Platform) =>
   new Promise<ChildProcess>((resolve, reject) => {
     const child = spawn(browser, args, {
-      detached: process.platform !== "win32",
+      detached: platform !== "win32",
       stdio: "ignore",
     });
 
@@ -297,12 +289,12 @@ const waitForBrowserTreeExit = async (pid: number, timeoutMs: number) => {
   return true;
 };
 
-const stopBrowser = async (child: ChildProcess) => {
+const stopBrowser = async (child: ChildProcess, platform: NodeJS.Platform) => {
   if (child.pid === undefined) {
     return;
   }
 
-  if (process.platform === "win32") {
+  if (platform === "win32") {
     const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
       stdio: "ignore",
     });
@@ -422,234 +414,245 @@ export const readSellerBrowserState = Effect.fn("readSellerBrowserState")(functi
   return state;
 });
 
-const readSellerApplications = async (target: string) => {
-  const page = await findBrowserPage(target);
+class SellerApplicationsLoading extends Schema.TaggedError<SellerApplicationsLoading>()(
+  "SellerApplicationsLoading",
+  {},
+) {}
+
+class SellerEvaluationFailed extends Schema.TaggedError<SellerEvaluationFailed>()(
+  "SellerEvaluationFailed",
+  {
+    error: Schema.Union([SellerBrowserConnectionFailed, SellerPortalProtocolError]),
+  },
+) {}
+
+const readSellerApplications = Effect.fn("readSellerApplications")(function* (target: string) {
+  const page = yield* findBrowserPage(target);
 
   if (!page.webSocketDebuggerUrl) {
-    throw SellerPortalProtocolError.make({ details: "browser page has no debugger URL" });
+    return yield* SellerPortalProtocolError.make({ details: "browser page has no debugger URL" });
   }
 
-  return await withCdp(page.webSocketDebuggerUrl, async (send) => {
-    await send("Page.navigate", { url: SELLER_APPLICATIONS_URL });
-    await delay(200);
+  const debuggerUrl = page.webSocketDebuggerUrl;
 
-    for (let attempt = 0; attempt < 50; attempt += 1) {
-      let raw: unknown;
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const cdp = yield* openCdp(debuggerUrl, target);
 
-      try {
-        raw = await send("Runtime.evaluate", {
+      yield* cdp.send("Page.navigate", { url: SELLER_APPLICATIONS_URL });
+      yield* Effect.sleep("200 millis");
+
+      const evaluateApplications = cdp
+        .send("Runtime.evaluate", {
           expression: SELLER_APPLICATIONS_EXPRESSION,
           returnByValue: true,
-        });
-      } catch (error) {
-        if (attempt === 49) {
-          throw error;
-        }
+        })
+        .pipe(
+          Effect.mapError((error) => SellerEvaluationFailed.make({ error })),
+          Effect.flatMap(decodeSellerExtraction),
+          Effect.flatMap(sellerApplicationsFromExtraction),
+        );
 
-        await delay(200);
-        continue;
-      }
+      return yield* evaluateApplications.pipe(
+        Effect.retry({
+          schedule: Schedule.spaced("200 millis"),
+          times: 49,
+          while: (error) =>
+            error._tag === "SellerApplicationsLoading" || error._tag === "SellerEvaluationFailed",
+        }),
+        Effect.catchTags({
+          SellerApplicationsLoading: () =>
+            Effect.fail(
+              SellerPortalDrift.make({ details: "application list did not become ready" }),
+            ),
+          SellerEvaluationFailed: ({ error }) => Effect.fail(error),
+        }),
+      );
+    }),
+  );
+});
 
-      const extraction = decodeSellerExtraction(raw);
-
-      if (extraction.state === "signedOut") {
-        throw SellerAuthenticationRequired.make({});
-      }
-
-      if (extraction.state === "drift") {
-        throw SellerPortalDrift.make({
-          details: extraction.details ?? "application list did not match the expected contract",
-        });
-      }
-
-      if (extraction.state === "ready") {
-        return SellerApplicationsResult.make({
-          applications: extraction.applications ?? [],
-          schemaVersion: 1,
-        });
-      }
-
-      await delay(200);
+const sellerApplicationsFromExtraction = (
+  extraction: SellerExtraction,
+): Effect.Effect<
+  SellerApplicationsResult,
+  SellerApplicationsLoading | SellerAuthenticationRequired | SellerPortalDrift
+> => {
+  switch (extraction.state) {
+    case "signedOut": {
+      return Effect.fail(SellerAuthenticationRequired.make({}));
     }
 
-    throw SellerPortalDrift.make({ details: "application list did not become ready" });
-  });
+    case "drift": {
+      return Effect.fail(
+        SellerPortalDrift.make({
+          details: extraction.details ?? "application list did not match the expected contract",
+        }),
+      );
+    }
+
+    case "ready": {
+      return Effect.succeed(
+        SellerApplicationsResult.make({
+          applications: extraction.applications ?? [],
+          schemaVersion: 1,
+        }),
+      );
+    }
+
+    case "loading": {
+      return Effect.fail(SellerApplicationsLoading.make({}));
+    }
+  }
 };
 
-const findBrowserPage = async (target: string) => {
-  const response = await fetch(`${target}/json/list`, {
-    signal: AbortSignal.timeout(SELLER_TIMEOUT_MS),
+const findBrowserPage = Effect.fn("findBrowserPage")(function* (target: string) {
+  const connectionFailed = (cause: unknown) =>
+    SellerBrowserConnectionFailed.make({ cause, target });
+
+  const response = yield* Effect.tryPromise({
+    try: () => fetch(`${target}/json/list`, { signal: AbortSignal.timeout(SELLER_TIMEOUT_MS) }),
+    catch: connectionFailed,
   });
 
   if (!response.ok) {
-    throw new Error(`DevTools HTTP ${response.status}`);
+    return yield* connectionFailed(new Error(`DevTools HTTP ${response.status}`));
   }
 
-  const json: unknown = await response.json();
+  const json = yield* Effect.tryPromise({
+    try: (): Promise<unknown> => response.json(),
+    catch: connectionFailed,
+  });
 
-  const pages = Schema.decodeUnknownSync(Schema.Array(CdpTarget))(json).filter(
-    (candidate) => candidate.type === "page",
+  const targets = yield* Schema.decodeUnknownEffect(Schema.Array(CdpTarget))(json).pipe(
+    Effect.mapError((cause) =>
+      SellerPortalProtocolError.make({ cause, details: "invalid DevTools target list" }),
+    ),
   );
+
+  const pages = targets.filter((candidate) => candidate.type === "page");
 
   const page =
     pages.find((candidate) => candidate.url.includes("seller.samsungapps.com/tv")) ?? pages[0];
 
   if (!page) {
-    throw SellerPortalProtocolError.make({ details: "browser has no page target" });
+    return yield* SellerPortalProtocolError.make({ details: "browser has no page target" });
   }
 
   return page;
-};
+});
 
-export const decodeSellerExtraction = (raw: unknown) => {
-  try {
-    const evaluated = Schema.decodeUnknownSync(CdpEvaluationResult)(raw);
+export const decodeSellerExtraction = (raw: unknown) =>
+  Schema.decodeUnknownEffect(CdpEvaluationResult)(raw).pipe(
+    Effect.flatMap((evaluated) =>
+      Schema.decodeUnknownEffect(SellerExtraction)(evaluated.result.value),
+    ),
+    Effect.mapError(() =>
+      SellerPortalProtocolError.make({ details: "invalid sanitized application result" }),
+    ),
+  );
 
-    return Schema.decodeUnknownSync(SellerExtraction)(evaluated.result.value);
-  } catch {
-    throw SellerPortalProtocolError.make({
-      details: "invalid sanitized application result",
-    });
-  }
-};
+const decodeCdpMessage = Schema.decodeUnknownResult(Schema.fromJsonString(CdpMessage));
 
-const withCdp = <A>(
-  url: string,
-  use: (send: (method: string, params: unknown) => Promise<unknown>) => Promise<A>,
-) =>
-  new Promise<A>((resolve, reject) => {
-    const socket = new WebSocket(url, { handshakeTimeout: SELLER_TIMEOUT_MS });
-    let nextId = 1;
-    let settled = false;
-    const rejectPendingRequests = new Set<(cause: unknown) => void>();
+const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
+  const connectionFailed = (cause: unknown) =>
+    SellerBrowserConnectionFailed.make({ cause, target });
 
-    const rejectPending = (cause: unknown) => {
-      for (const rejectRequest of rejectPendingRequests) {
-        rejectRequest(cause);
-      }
-    };
+  const socket = yield* Effect.acquireRelease(
+    Effect.callback<WebSocket, SellerBrowserConnectionFailed>((resume) => {
+      const socket = new WebSocket(url, { handshakeTimeout: SELLER_TIMEOUT_MS });
 
-    const fail = (cause: unknown) => {
-      if (settled) {
-        return;
-      }
+      const onOpen = () => {
+        socket.off("error", onError);
+        socket.on("error", () => {});
+        resume(Effect.succeed(socket));
+      };
 
-      settled = true;
-      rejectPending(cause);
-      socket.close();
-      reject(cause);
-    };
+      const onError = (cause: Error) => {
+        socket.off("open", onOpen);
+        resume(Effect.fail(connectionFailed(cause)));
+      };
 
-    const succeed = (value: A) => {
-      if (settled) {
-        return;
-      }
+      socket.once("open", onOpen);
+      socket.once("error", onError);
 
-      settled = true;
-      socket.close();
-      resolve(value);
-    };
+      return Effect.sync(() => {
+        socket.off("open", onOpen);
+        socket.terminate();
+      });
+    }),
+    (socket) => Effect.sync(() => socket.close()),
+  );
 
-    const send = (method: string, params: unknown) => {
-      const id = nextId;
-      nextId += 1;
+  let nextId = 1;
 
-      return new Promise<unknown>((resolveRequest, rejectRequest) => {
-        let requestSettled = false;
+  const send = (method: string, params: unknown) => {
+    const id = nextId;
+    nextId += 1;
 
-        const cleanup = () => {
-          clearTimeout(timeout);
-          socket.off("message", onMessage);
-          rejectPendingRequests.delete(failRequest);
-        };
-
-        const failRequest = (cause: unknown) => {
-          if (requestSettled) {
-            return;
-          }
-
-          requestSettled = true;
-          cleanup();
-          rejectRequest(cause);
-        };
-
-        const succeedRequest = (result: unknown) => {
-          if (requestSettled) {
-            return;
-          }
-
-          requestSettled = true;
-          cleanup();
-          resolveRequest(result);
-        };
-
+    return Effect.callback<unknown, SellerBrowserConnectionFailed | SellerPortalProtocolError>(
+      (resume) => {
         const onMessage = (data: WebSocket.RawData) => {
-          try {
-            const json: unknown = JSON.parse(data.toString());
-            const message = Schema.decodeUnknownSync(CdpMessage)(json);
+          const decoded = decodeCdpMessage(data.toString());
 
-            if (message.id !== id) {
-              return;
-            }
+          if (Result.isFailure(decoded)) {
+            resume(
+              Effect.fail(SellerPortalProtocolError.make({ details: "invalid DevTools response" })),
+            );
 
-            if (message.error) {
-              failRequest(
-                SellerPortalProtocolError.make({
-                  details: `${method}: ${message.error.message}`,
-                }),
-              );
-
-              return;
-            }
-
-            succeedRequest(message.result);
-          } catch {
-            failRequest(SellerPortalProtocolError.make({ details: "invalid DevTools response" }));
+            return;
           }
+
+          const message = decoded.success;
+
+          if (message.id !== id) {
+            return;
+          }
+
+          resume(
+            message.error
+              ? Effect.fail(
+                  SellerPortalProtocolError.make({
+                    details: `${method}: ${message.error.message}`,
+                  }),
+                )
+              : Effect.succeed(message.result),
+          );
         };
 
-        const timeout = setTimeout(() => {
-          const cause = new Error(`DevTools request ${id} did not receive a response`);
-          failRequest(
-            SellerPortalProtocolError.make({
-              cause,
-              details: `${method} request ${id} timed out after ${SELLER_TIMEOUT_MS}ms`,
-            }),
-          );
-        }, SELLER_TIMEOUT_MS);
+        const onClose = () => {
+          resume(Effect.fail(connectionFailed(new Error("DevTools websocket closed"))));
+        };
 
-        rejectPendingRequests.add(failRequest);
         socket.on("message", onMessage);
+        socket.once("close", onClose);
         socket.send(JSON.stringify({ id, method, params }), (cause) => {
           if (cause) {
-            failRequest(cause);
+            resume(Effect.fail(connectionFailed(cause)));
           }
         });
-      });
-    };
 
-    socket.once("open", () => {
-      use(send).then(succeed, fail);
-    });
-    socket.once("error", fail);
-    socket.once("close", () => {
-      if (!settled) {
-        fail(new Error("DevTools websocket closed"));
-      }
-    });
-  });
+        return Effect.sync(() => {
+          socket.off("message", onMessage);
+          socket.off("close", onClose);
+        });
+      },
+    ).pipe(
+      Effect.timeoutOrElse({
+        duration: SELLER_TIMEOUT_MS,
+        orElse: () =>
+          Effect.fail(
+            SellerPortalProtocolError.make({
+              cause: new Error(`DevTools request ${id} did not receive a response`),
+              details: `${method} request ${id} timed out after ${SELLER_TIMEOUT_MS}ms`,
+            }),
+          ),
+      }),
+    );
+  };
 
-export const normalizeSellerError = (cause: unknown, target: string): SellerError => {
-  if (
-    cause instanceof SellerAuthenticationRequired ||
-    cause instanceof SellerPortalDrift ||
-    cause instanceof SellerPortalProtocolError
-  ) {
-    return cause;
-  }
-
-  return SellerBrowserConnectionFailed.make({ cause, target });
-};
+  return { send };
+});
 
 const printLoginResult = Effect.fn("printLoginResult")(function* (
   result: {
@@ -680,11 +683,6 @@ const printLoginResult = Effect.fn("printLoginResult")(function* (
     "Complete Samsung login in the visible browser, then run `taizn seller apps list`.",
   );
 });
-
-const delay = (milliseconds: number) =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, milliseconds);
-  });
 
 export const SELLER_APPLICATIONS_EXPRESSION = String.raw`(() => {
   if (location.pathname.includes("/login")) {
