@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { NodeServices } from "@effect/platform-node";
 import { afterAll, assert, describe, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Predicate, Schema } from "effect";
 import { SellerPortalProtocolError, SellerSessionNotFound } from "../src/errors.js";
 import { TaiznSystem } from "../src/runtime.js";
 import {
@@ -46,14 +46,26 @@ const makeCard = (options: {
   },
 });
 
+const decodePageExtraction = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      applications: Schema.optionalKey(Schema.Array(Schema.Record(Schema.String, Schema.String))),
+      details: Schema.optionalKey(Schema.String),
+      state: Schema.Literals(["drift", "loading", "ready", "signedOut"]),
+    }),
+  ),
+);
+
+type PageExtraction = ReturnType<typeof decodePageExtraction>;
+
 const evaluateSellerPage = (
   pathname: string,
   options: {
     readonly cards?: ReadonlyArray<FakeCard>;
     readonly headings?: ReadonlyArray<string>;
   } = {},
-): unknown =>
-  JSON.parse(
+): PageExtraction =>
+  decodePageExtraction(
     JSON.stringify(
       runInNewContext(SELLER_APPLICATIONS_EXPRESSION, {
         document: {
@@ -168,7 +180,6 @@ describe("seller applications extraction", () => {
   });
 
   it("omits updatedAt when the card has no date field", () => {
-    // SAFETY: the fixture builds one card whose fields are all strings.
     const result = evaluateSellerPage("/tv/tizen-application", {
       cards: [
         makeCard({
@@ -178,10 +189,10 @@ describe("seller applications extraction", () => {
         }),
       ],
       headings: ["Applications"],
-    }) as { readonly applications: ReadonlyArray<Record<string, string>> };
+    });
 
-    assert.notProperty(result.applications[0], "updatedAt");
-    assert.strictEqual(result.applications[0]?.status, "Registering");
+    assert.notProperty(result.applications?.[0], "updatedAt");
+    assert.strictEqual(result.applications?.[0]?.status, "Registering");
   });
 
   it("reports ready with zero applications", () => {
@@ -359,7 +370,7 @@ describe("waitForDevToolsPort", () => {
       });
       const address = server.address();
 
-      if (!address || typeof address === "string") {
+      if (!address || Predicate.isString(address)) {
         throw new Error("Expected TCP HTTP test server address.");
       }
 

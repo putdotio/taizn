@@ -434,8 +434,11 @@ const pathKind = Effect.fn("pathKind")(function* (path: string) {
 
   const link = yield* fs.readLink(path).pipe(
     Effect.as("link" as const),
-    Effect.catch((error) =>
-      Effect.succeed(error.reason._tag === "NotFound" ? ("missing" as const) : ("other" as const)),
+    Effect.catchReason(
+      "PlatformError",
+      "NotFound",
+      () => Effect.succeed("missing" as const),
+      () => Effect.succeed("other" as const),
     ),
   );
 
@@ -514,7 +517,7 @@ const planMoves = Effect.fn("planMoves")(function* (
   staging: string,
   home: string,
   names: ReadonlyArray<string>,
-  prefix = "",
+  prefix: string = "",
 ): Effect.fn.Return<
   ReadonlyArray<string>,
   FileSystemFailure | InvalidInput,

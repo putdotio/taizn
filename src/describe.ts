@@ -1,6 +1,9 @@
 import { Console, Effect, Schema } from "effect";
 
-class CommandDescription extends Schema.Class<CommandDescription>("CommandDescription")({
+class CommandDescription extends Schema.Class<
+  CommandDescription,
+  { readonly brand: unique symbol }
+>("CommandDescription")({
   arguments: Schema.optional(Schema.Array(Schema.String)),
   artifacts: Schema.Boolean,
   command: Schema.String,

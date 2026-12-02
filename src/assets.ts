@@ -3,7 +3,7 @@ import { FileSystemFailure, InvalidInput } from "./errors.js";
 import { appPath, getPaths } from "./runtime.js";
 import type { TizenConfig, TizenVariant } from "./config.js";
 
-export type AssetProbe = {
+type AssetProbe = {
   readonly ok: boolean;
   readonly status?: number;
   readonly type: "fetch" | "script" | "style";
@@ -74,14 +74,15 @@ const probeAssetUrl = Effect.fn("probeAssetUrl")(function* (url: string) {
         }
       }
     },
-    catch: (cause) => cause,
+    catch: () => undefined,
   }).pipe(
-    Effect.catch(() =>
-      Effect.succeed({
-        ok: false,
-        type,
-        url: parsed.href,
-      } satisfies AssetProbe),
+    Effect.orElseSucceed(
+      () =>
+        ({
+          ok: false,
+          type,
+          url: parsed.href,
+        }) satisfies AssetProbe,
     ),
   );
 });

@@ -5,13 +5,17 @@ import { emitResult, readJsonFile } from "./io.js";
 import { getPaths } from "./runtime.js";
 import { listTizenTargets } from "./tizen.js";
 
-class TargetAlias extends Schema.Class<TargetAlias>("TargetAlias")({
+class TargetAlias extends Schema.Class<TargetAlias, { readonly brand: unique symbol }>(
+  "TargetAlias",
+)({
   alias: Schema.NonEmptyString,
   target: Schema.NonEmptyString,
   tvHost: Schema.optional(Schema.NonEmptyString),
 }) {}
 
-class TargetsFile extends Schema.Class<TargetsFile>("TargetsFile")({
+class TargetsFile extends Schema.Class<TargetsFile, { readonly brand: unique symbol }>(
+  "TargetsFile",
+)({
   targets: Schema.Array(TargetAlias),
 }) {}
 

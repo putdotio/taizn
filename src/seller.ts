@@ -1,8 +1,17 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { once } from "node:events";
 import { isAbsolute } from "node:path";
-import { Console, Effect, Exit, FileSystem, Result, Schedule, Schema } from "effect";
+import {
+  Console,
+  Effect,
+  Exit,
+  FileSystem,
+  flow,
+  Predicate,
+  Result,
+  Schedule,
+  Schema,
+} from "effect";
 import WebSocket from "ws";
 import type { TaiznEnv } from "./env.js";
 import {
@@ -21,7 +30,10 @@ const SELLER_APPLICATIONS_URL = "https://seller.samsungapps.com/tv/tizen-applica
 const SELLER_LOGIN_URL = "https://seller.samsungapps.com/tv/";
 const SELLER_TIMEOUT_MS = 10_000;
 
-export class SellerApplication extends Schema.Class<SellerApplication>("SellerApplication")({
+export class SellerApplication extends Schema.Class<
+  SellerApplication,
+  { readonly brand: unique symbol }
+>("SellerApplication")({
   name: Schema.NonEmptyString,
   sellerAppId: Schema.NonEmptyString,
   status: Schema.NonEmptyString,
@@ -29,49 +41,56 @@ export class SellerApplication extends Schema.Class<SellerApplication>("SellerAp
   updatedAt: Schema.optionalKey(Schema.NonEmptyString),
 }) {}
 
-export class SellerApplicationsResult extends Schema.Class<SellerApplicationsResult>(
-  "SellerApplicationsResult",
-)({
+class SellerApplicationsResult extends Schema.Class<
+  SellerApplicationsResult,
+  { readonly brand: unique symbol }
+>("SellerApplicationsResult")({
   applications: Schema.Array(SellerApplication),
   schemaVersion: Schema.Literal(1),
 }) {}
 
-class SellerBrowserState extends Schema.Class<SellerBrowserState>("SellerBrowserState")({
-  port: Schema.Number,
+class SellerBrowserState extends Schema.Class<
+  SellerBrowserState,
+  { readonly brand: unique symbol }
+>("SellerBrowserState")({
+  port: Schema.Finite,
   schemaVersion: Schema.Literal(1),
 }) {}
 
-class CdpTarget extends Schema.Class<CdpTarget>("CdpTarget")({
+class CdpTarget extends Schema.Class<CdpTarget, { readonly brand: unique symbol }>("CdpTarget")({
   id: Schema.String,
   type: Schema.String,
   url: Schema.String,
   webSocketDebuggerUrl: Schema.optionalKey(Schema.String),
 }) {}
 
-class CdpError extends Schema.Class<CdpError>("CdpError")({
-  code: Schema.Number,
+class CdpError extends Schema.Class<CdpError, { readonly brand: unique symbol }>("CdpError")({
+  code: Schema.Finite,
   message: Schema.String,
 }) {}
 
-class CdpMessage extends Schema.Class<CdpMessage>("CdpMessage")({
+class CdpMessage extends Schema.Class<CdpMessage, { readonly brand: unique symbol }>("CdpMessage")({
   error: Schema.optionalKey(CdpError),
-  id: Schema.optionalKey(Schema.Number),
+  id: Schema.optionalKey(Schema.Finite),
   result: Schema.optionalKey(Schema.Unknown),
 }) {}
 
-class CdpRemoteObject extends Schema.Class<CdpRemoteObject>("CdpRemoteObject")({
-  value: Schema.optionalKey(Schema.Unknown),
-}) {}
-
-class CdpEvaluationResult extends Schema.Class<CdpEvaluationResult>("CdpEvaluationResult")({
-  result: CdpRemoteObject,
-}) {}
-
-class SellerExtraction extends Schema.Class<SellerExtraction>("SellerExtraction")({
+class SellerExtraction extends Schema.Class<SellerExtraction, { readonly brand: unique symbol }>(
+  "SellerExtraction",
+)({
   applications: Schema.optionalKey(Schema.Array(SellerApplication)),
   details: Schema.optionalKey(Schema.String),
   state: Schema.Literals(["loading", "ready", "signedOut", "drift"]),
 }) {}
+
+class CdpSellerEvaluation extends Schema.Class<
+  CdpSellerEvaluation,
+  { readonly brand: unique symbol }
+>("CdpSellerEvaluation")({
+  result: Schema.Struct({ value: SellerExtraction }),
+}) {}
+
+type CdpParams = Readonly<Record<string, string | boolean>>;
 
 type SellerOutputOptions = {
   readonly artifact?: string;
@@ -158,11 +177,11 @@ export const loginSeller = Effect.fn("loginSeller")(function* (
             }).pipe(Effect.result);
 
             if (Result.isFailure(stateCleanup)) {
-              return yield* Effect.fail(stateCleanup.failure);
+              return yield* stateCleanup.failure;
             }
 
             if (Result.isFailure(browserCleanup)) {
-              return yield* Effect.fail(browserCleanup.failure);
+              return yield* browserCleanup.failure;
             }
           }),
   );
@@ -252,8 +271,7 @@ const browserTreeExists = (pid: number) => {
 
     return true;
   } catch (error) {
-    // SAFETY: process.kill throws Node system errors, which carry an errno code.
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") {
+    if (Predicate.hasProperty(error, "code") && error.code === "ESRCH") {
       return false;
     }
 
@@ -287,8 +305,10 @@ const stopBrowser = async (child: ChildProcess, platform: NodeJS.Platform) => {
       stdio: "ignore",
     });
 
-    // SAFETY: a ChildProcess "exit" event passes the exit code as its first argument.
-    const [code] = (await once(killer, "exit")) as [number | null];
+    const code = await new Promise<number | null>((resolve, reject) => {
+      killer.once("error", reject);
+      killer.once("exit", resolve);
+    });
 
     if (code !== 0) {
       throw new Error(`Seller Office browser tree ${child.pid} was not verified.`);
@@ -307,8 +327,7 @@ const stopBrowser = async (child: ChildProcess, platform: NodeJS.Platform) => {
     try {
       process.kill(-pid, name);
     } catch (error) {
-      // SAFETY: process.kill throws Node system errors, which carry an errno code.
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+      if (!Predicate.hasProperty(error, "code") || error.code !== "ESRCH") {
         throw error;
       }
     }
@@ -351,7 +370,7 @@ export const waitForDevToolsPort = Effect.fn("waitForDevToolsPort")(function* (p
 
             return response.ok;
           },
-          catch: (cause) => cause,
+          catch: () => undefined,
         }).pipe(Effect.orElseSucceed(() => false));
 
         if (available) {
@@ -402,17 +421,17 @@ export const readSellerBrowserState = Effect.fn("readSellerBrowserState")(functi
   return state;
 });
 
-class SellerApplicationsLoading extends Schema.TaggedError<SellerApplicationsLoading>()(
-  "SellerApplicationsLoading",
-  {},
-) {}
+class SellerApplicationsLoading extends Schema.TaggedError<
+  SellerApplicationsLoading,
+  { readonly brand: unique symbol }
+>()("SellerApplicationsLoading", {}) {}
 
-class SellerEvaluationFailed extends Schema.TaggedError<SellerEvaluationFailed>()(
-  "SellerEvaluationFailed",
-  {
-    error: Schema.Union([SellerBrowserConnectionFailed, SellerPortalProtocolError]),
-  },
-) {}
+class SellerEvaluationFailed extends Schema.TaggedError<
+  SellerEvaluationFailed,
+  { readonly brand: unique symbol }
+>()("SellerEvaluationFailed", {
+  error: Schema.Union([SellerBrowserConnectionFailed, SellerPortalProtocolError]),
+}) {}
 
 const readSellerApplications = Effect.fn("readSellerApplications")(function* (target: string) {
   const page = yield* findBrowserPage(target);
@@ -446,7 +465,8 @@ const readSellerApplications = Effect.fn("readSellerApplications")(function* (ta
           schedule: Schedule.spaced("200 millis"),
           times: 49,
           while: (error) =>
-            error._tag === "SellerApplicationsLoading" || error._tag === "SellerEvaluationFailed",
+            Predicate.isTagged(error, "SellerApplicationsLoading") ||
+            Predicate.isTagged(error, "SellerEvaluationFailed"),
         }),
         Effect.catchTags({
           SellerApplicationsLoading: () =>
@@ -507,12 +527,12 @@ const findBrowserPage = Effect.fn("findBrowserPage")(function* (target: string) 
     return yield* connectionFailed(new Error(`DevTools HTTP ${response.status}`));
   }
 
-  const json = yield* Effect.tryPromise({
-    try: (): Promise<unknown> => response.json(),
+  const body = yield* Effect.tryPromise({
+    try: () => response.text(),
     catch: connectionFailed,
   });
 
-  const targets = yield* Schema.decodeUnknownEffect(Schema.Array(CdpTarget))(json).pipe(
+  const targets = yield* decodeCdpTargets(body).pipe(
     Effect.mapError((cause) =>
       SellerPortalProtocolError.make({ cause, details: "invalid DevTools target list" }),
     ),
@@ -530,15 +550,15 @@ const findBrowserPage = Effect.fn("findBrowserPage")(function* (target: string) 
   return page;
 });
 
-export const decodeSellerExtraction = (raw: unknown) =>
-  Schema.decodeUnknownEffect(CdpEvaluationResult)(raw).pipe(
-    Effect.flatMap((evaluated) =>
-      Schema.decodeUnknownEffect(SellerExtraction)(evaluated.result.value),
-    ),
-    Effect.mapError((cause) =>
-      SellerPortalProtocolError.make({ cause, details: "invalid sanitized application result" }),
-    ),
-  );
+export const decodeSellerExtraction = flow(
+  Schema.decodeUnknownEffect(CdpSellerEvaluation),
+  Effect.map((evaluated) => evaluated.result.value),
+  Effect.mapError((cause) =>
+    SellerPortalProtocolError.make({ cause, details: "invalid sanitized application result" }),
+  ),
+);
+
+const decodeCdpTargets = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(CdpTarget)));
 
 const decodeCdpMessage = Schema.decodeUnknownResult(Schema.fromJsonString(CdpMessage));
 
@@ -574,7 +594,7 @@ const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
 
   let nextId = 1;
 
-  const send = (method: string, params: unknown) => {
+  const send = (method: string, params: CdpParams) => {
     const id = nextId;
     nextId += 1;
 

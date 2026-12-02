@@ -1,42 +1,15 @@
 import { CliError, Command } from "effect/cli";
-import { Console, Effect, FileSystem, Schema } from "effect";
-import { fileURLToPath } from "node:url";
+import { Console, Effect, Predicate } from "effect";
+import packageJson from "../package.json" with { type: "json" };
 import { command } from "./cli.js";
 import { renderError, renderErrorJson } from "./errors.js";
 import type { TaiznError } from "./errors.js";
 import { loadLocalEnv } from "./runtime.js";
 
-class PackageJson extends Schema.Class<PackageJson>("PackageJson")({
-  version: Schema.String,
-}) {}
-
-const getPackageVersion = Effect.fn("getPackageVersion")(
-  function* () {
-    const fs = yield* FileSystem.FileSystem;
-
-    const source = yield* fs.readFileString(
-      fileURLToPath(new URL("../package.json", import.meta.url)),
-    );
-
-    const json = yield* Effect.try({
-      try: () => JSON.parse(source),
-      catch: () => undefined,
-    });
-
-    const parsed = yield* Schema.decodeUnknownEffect(PackageJson)(json).pipe(
-      Effect.catch(() => Effect.succeed(PackageJson.make({ version: "0.0.0" }))),
-    );
-
-    return parsed.version;
-  },
-  Effect.catch(() => Effect.succeed("0.0.0")),
-);
-
 export const runTaiznCli = (args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     yield* loadLocalEnv();
-    const version = yield* getPackageVersion();
-    const runCommand = Command.runWith(command, { version })(args);
+    const runCommand = Command.runWith(command, { version: packageJson.version })(args);
 
     if (wantsStructuredErrors(args)) {
       return yield* runWithBufferedConsole(runCommand, args);
@@ -50,7 +23,7 @@ export const runTaiznCli = (args: ReadonlyArray<string>) =>
 const handleMainError =
   (args: ReadonlyArray<string>) => (error: TaiznError | CliError.CliError) => {
     if (CliError.isCliError(error)) {
-      if (error._tag === "ShowHelp" && error.errors.length === 0) {
+      if (Predicate.isTagged(error, "ShowHelp") && error.errors.length === 0) {
         return Effect.succeed(0);
       }
 
@@ -91,7 +64,7 @@ const handleBufferedError = (
   args: ReadonlyArray<string>,
 ) => {
   if (CliError.isCliError(error)) {
-    if (error._tag === "ShowHelp") {
+    if (Predicate.isTagged(error, "ShowHelp")) {
       if (error.errors.length === 0) {
         return flushBufferedConsole(buffered, outerConsole).pipe(Effect.as(0));
       }
@@ -110,10 +83,9 @@ const handleBufferedError = (
 const renderCliErrorJson = (error: CliError.CliError) =>
   JSON.stringify({
     error: {
-      message:
-        error._tag === "ShowHelp"
-          ? error.errors.map((cliError) => cliError.message).join("\n")
-          : error.message,
+      message: Predicate.isTagged(error, "ShowHelp")
+        ? error.errors.map((cliError) => cliError.message).join("\n")
+        : error.message,
       type: error._tag,
     },
     ok: false,
