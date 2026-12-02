@@ -1,4 +1,4 @@
-import { Console, Effect, FileSystem, Schema } from "effect";
+import { Console, Effect, FileSystem, Redacted, Schema } from "effect";
 import { dirname } from "node:path";
 import WebSocket from "ws";
 import type { TaiznEnv } from "./env.js";
@@ -217,7 +217,11 @@ type TvRemoteError =
 
 export const pairSamsungTvRemote = Effect.fn("pairSamsungTvRemote")(function* (
   env: TaiznEnv,
-  pairOptions: { readonly dryRun?: boolean; readonly json?: boolean } = {},
+  pairOptions: {
+    readonly dryRun?: boolean;
+    readonly json?: boolean;
+    readonly showToken?: boolean;
+  } = {},
 ) {
   const remoteOptions = yield* resolveRemoteOptions(env, { ignoreToken: true });
 
@@ -238,7 +242,10 @@ export const pairSamsungTvRemote = Effect.fn("pairSamsungTvRemote")(function* (
   const token = yield* connectRemote(remoteOptions);
   yield* saveRemoteState({ ...remoteOptions, token });
   yield* Console.log(`Saved Samsung TV remote token to .taizn/remote.json`);
-  yield* Console.log(`TAIZN_TV_TOKEN=${token}`);
+
+  if (pairOptions.showToken) {
+    yield* Console.log(`TAIZN_TV_TOKEN=${token}`);
+  }
 });
 
 export const sendSamsungTvKey = Effect.fn("sendSamsungTvKey")(function* (
@@ -315,8 +322,9 @@ export const diagnoseSamsungTvRemote = Effect.fn("diagnoseSamsungTvRemote")(func
   const targetHost = hostFromTarget(env.target);
   const host = env.tvHost ?? state?.host ?? targetHost;
   const hostSource = valueSource(env.tvHost, state?.host, targetHost);
-  const token = env.tvToken ?? state?.token;
-  const tokenSource = valueSource(env.tvToken, state?.token, undefined);
+  const envToken = env.tvToken ? Redacted.value(env.tvToken) : undefined;
+  const token = envToken ?? state?.token;
+  const tokenSource = valueSource(envToken, state?.token, undefined);
 
   const remoteOptions = host
     ? {
@@ -454,7 +462,8 @@ const resolveRemoteOptions = Effect.fn("resolveRemoteOptions")(function* (
     return yield* new MissingTvRemoteHost({});
   }
 
-  const token = options?.ignoreToken ? undefined : (env.tvToken ?? state?.token);
+  const envToken = env.tvToken ? Redacted.value(env.tvToken) : undefined;
+  const token = options?.ignoreToken ? undefined : (envToken ?? state?.token);
 
   if (options?.requireToken && !token) {
     return yield* new MissingTvRemoteToken({});
@@ -531,11 +540,21 @@ const saveRemoteState = Effect.fn("saveRemoteState")(function* (options: SavedRe
     ),
   );
   yield* fs
-    .writeFileString(paths.remoteStatePath, `${JSON.stringify(state, null, 2)}\n`)
+    .writeFileString(paths.remoteStatePath, `${JSON.stringify(state, null, 2)}\n`, {
+      mode: 0o600,
+    })
     .pipe(
       Effect.mapError(
         (cause) =>
           new FileSystemFailure({ cause, operation: "write", path: paths.remoteStatePath }),
+      ),
+    );
+  yield* fs
+    .chmod(paths.remoteStatePath, 0o600)
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new FileSystemFailure({ cause, operation: "chmod", path: paths.remoteStatePath }),
       ),
     );
 });

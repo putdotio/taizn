@@ -3,8 +3,8 @@ import { InvalidEnvironment } from "./errors.js";
 import { TaiznSystem } from "./runtime.js";
 
 const RawTaiznEnv = Schema.Struct({
-  certPassword: Schema.optional(Schema.String),
-  distPassword: Schema.optional(Schema.String),
+  certPassword: Schema.optional(Schema.RedactedFromValue(Schema.String)),
+  distPassword: Schema.optional(Schema.RedactedFromValue(Schema.String)),
   sdb: Schema.optional(Schema.String),
   sellerBrowser: Schema.optional(Schema.String),
   target: Schema.optional(Schema.String),
@@ -15,13 +15,13 @@ const RawTaiznEnv = Schema.Struct({
   tvPort: Schema.optional(Schema.String),
   tvProtocol: Schema.optional(Schema.Literals(["ws", "wss"])),
   tvTimeoutMs: Schema.optional(Schema.String),
-  tvToken: Schema.optional(Schema.String),
+  tvToken: Schema.optional(Schema.RedactedFromValue(Schema.String)),
   variant: Schema.optional(Schema.Literals(["development", "production"])),
 });
 
 export class TaiznEnv extends Schema.Class<TaiznEnv>("TaiznEnv")({
-  certPassword: Schema.optional(Schema.String),
-  distPassword: Schema.optional(Schema.String),
+  certPassword: Schema.optional(Schema.Redacted(Schema.String)),
+  distPassword: Schema.optional(Schema.Redacted(Schema.String)),
   sdb: Schema.optional(Schema.String),
   sellerBrowser: Schema.optional(Schema.String),
   target: Schema.optional(Schema.String),
@@ -32,7 +32,7 @@ export class TaiznEnv extends Schema.Class<TaiznEnv>("TaiznEnv")({
   tvPort: Schema.optional(Schema.Number),
   tvProtocol: Schema.optional(Schema.Literals(["ws", "wss"])),
   tvTimeoutMs: Schema.optional(Schema.Number),
-  tvToken: Schema.optional(Schema.String),
+  tvToken: Schema.optional(Schema.Redacted(Schema.String)),
   variant: Schema.Literals(["development", "production"]),
 }) {}
 

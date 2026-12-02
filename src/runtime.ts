@@ -1,8 +1,15 @@
 import { homedir } from "node:os";
-import { Context, Effect, FileSystem, Layer } from "effect";
+import { Context, Effect, FileSystem, Layer, Option, Redacted } from "effect";
+import type { Path, Terminal } from "effect";
+import { Prompt } from "effect/cli";
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { SecretReadInterrupted, FileSystemFailure, MissingFile } from "./errors.js";
+import {
+  FileSystemFailure,
+  MissingFile,
+  MissingPassword,
+  SecretReadInterrupted,
+} from "./errors.js";
 
 export type TaiznPaths = {
   readonly appDir: string;
@@ -28,35 +35,49 @@ export class TaiznSystem extends Context.Service<
     readonly homeDir: Effect.Effect<string>;
     readonly loadEnvFile: (path: string) => Effect.Effect<void>;
     readonly platform: Effect.Effect<NodeJS.Platform>;
-    readonly readSecret: (prompt: string) => Effect.Effect<string, SecretReadInterrupted>;
+    readonly readSecret: (
+      prompt: string,
+    ) => Effect.Effect<Option.Option<Redacted.Redacted>, SecretReadInterrupted>;
   }
 >()("taizn/TaiznSystem") {
-  static readonly Live = Layer.succeed(TaiznSystem)({
-    canRunX86_64: Effect.sync(() => {
-      if (process.platform === "darwin") {
-        return (
-          process.arch !== "arm64" || existsSync("/Library/Apple/usr/libexec/oah/libRosettaRuntime")
-        );
-      }
+  static readonly Live = Layer.effect(TaiznSystem)(
+    Effect.gen(function* () {
+      const promptContext = yield* Effect.context<
+        FileSystem.FileSystem | Path.Path | Terminal.Terminal
+      >();
 
-      return process.platform !== "linux" || process.arch === "x64";
+      return TaiznSystem.of({
+        canRunX86_64: Effect.sync(() => {
+          if (process.platform === "darwin") {
+            return (
+              process.arch !== "arm64" ||
+              existsSync("/Library/Apple/usr/libexec/oah/libRosettaRuntime")
+            );
+          }
+
+          return process.platform !== "linux" || process.arch === "x64";
+        }),
+        cwd: Effect.sync(() => process.cwd()),
+        env: Effect.sync(() => process.env),
+        homeDir: Effect.sync(() => homedir()),
+        loadEnvFile: (path) =>
+          Effect.sync(() => {
+            if (existsSync(path)) {
+              process.loadEnvFile(path);
+            }
+          }),
+        platform: Effect.sync(() => process.platform),
+        readSecret: (prompt) =>
+          process.stdin.isTTY
+            ? Prompt.run(Prompt.Hidden({ message: prompt })).pipe(
+                Effect.map(Option.some),
+                Effect.mapError(() => new SecretReadInterrupted({})),
+                Effect.provideContext(promptContext),
+              )
+            : Effect.succeedNone,
+      });
     }),
-    cwd: Effect.sync(() => process.cwd()),
-    env: Effect.sync(() => process.env),
-    homeDir: Effect.sync(() => homedir()),
-    loadEnvFile: (path) =>
-      Effect.sync(() => {
-        if (existsSync(path)) {
-          process.loadEnvFile(path);
-        }
-      }),
-    platform: Effect.sync(() => process.platform),
-    readSecret: (prompt) =>
-      Effect.tryPromise({
-        try: (signal) => readSecret(prompt, signal),
-        catch: () => new SecretReadInterrupted({}),
-      }),
-  });
+  );
 }
 
 export const makePaths = (appDir: string): TaiznPaths => {
@@ -112,6 +133,12 @@ export const baseChildEnv = Effect.fn("baseChildEnv")(function* () {
   const source = yield* system.env;
   const env: ChildEnv = { ...source };
 
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("TAIZN_")) {
+      delete env[key];
+    }
+  }
+
   delete env.DYLD_INSERT_LIBRARIES;
 
   return env;
@@ -121,7 +148,7 @@ export const appBuildEnv = Effect.fn("appBuildEnv")(function* () {
   const env = yield* baseChildEnv();
 
   for (const key of Object.keys(env)) {
-    if (key.startsWith("TAIZN_") || key.startsWith("TIZEN_")) {
+    if (key.startsWith("TIZEN_")) {
       delete env[key];
     }
   }
@@ -190,16 +217,22 @@ export const needsRosetta = (bytes: Uint8Array) => {
 };
 
 export const readPassword = Effect.fn("readPassword")(function* (
-  value: string | undefined,
+  value: Redacted.Redacted | undefined,
   prompt: string,
+  missing: { readonly action: string; readonly variable: string },
 ) {
-  if (value) {
+  if (value && Redacted.value(value)) {
     return value;
   }
 
   const system = yield* TaiznSystem;
+  const entered = yield* system.readSecret(prompt);
 
-  return yield* system.readSecret(prompt);
+  if (Option.isNone(entered) || !Redacted.value(entered.value)) {
+    return yield* new MissingPassword(missing);
+  }
+
+  return entered.value;
 });
 
 export const redactCommandArgs = (args: ReadonlyArray<string>) => {
@@ -213,67 +246,3 @@ export const redactCommandArgs = (args: ReadonlyArray<string>) => {
     return arg;
   });
 };
-
-const readSecret = (prompt: string, signal: AbortSignal) =>
-  new Promise<string>((resolve, reject) => {
-    if (!process.stdin.isTTY) {
-      resolve("");
-
-      return;
-    }
-
-    let value = "";
-
-    process.stdout.write(prompt);
-    process.stdin.setRawMode(true);
-    process.stdin.resume();
-    process.stdin.setEncoding("utf8");
-
-    const cleanup = () => {
-      process.stdin.setRawMode(false);
-      process.stdin.pause();
-      process.stdin.off("data", onData);
-      signal.removeEventListener("abort", onAbort);
-    };
-
-    const onAbort = () => {
-      cleanup();
-      reject(signal.reason);
-    };
-
-    const onData = (char: string) => {
-      if (char === "\u0003") {
-        cleanup();
-        process.stdout.write("\n");
-        reject(new Error("interrupted"));
-
-        return;
-      }
-
-      if (char === "\r" || char === "\n") {
-        cleanup();
-        process.stdout.write("\n");
-        resolve(value);
-
-        return;
-      }
-
-      if (char === "\u007f") {
-        value = value.slice(0, -1);
-
-        return;
-      }
-
-      value += char;
-    };
-
-    signal.addEventListener("abort", onAbort, { once: true });
-
-    if (signal.aborted) {
-      onAbort();
-
-      return;
-    }
-
-    process.stdin.on("data", onData);
-  });

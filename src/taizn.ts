@@ -5,7 +5,7 @@ import { Effect, Layer } from "effect";
 import { runTaiznCli } from "./main.js";
 import { TaiznSystem } from "./runtime.js";
 
-const appLayer = Layer.mergeAll(NodeServices.layer, TaiznSystem.Live);
+const appLayer = TaiznSystem.Live.pipe(Layer.provideMerge(NodeServices.layer));
 
 NodeRuntime.runMain(
   runTaiznCli(process.argv.slice(2)).pipe(
