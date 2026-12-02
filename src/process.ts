@@ -37,12 +37,19 @@ export const redactCommandArgs = (args: ReadonlyArray<CommandArg>) => {
 const commandFailed = (
   command: string,
   args: ReadonlyArray<CommandArg>,
-  failure: { readonly cause?: unknown; readonly stderr?: string } = {},
+  failure: {
+    readonly cause?: unknown;
+    readonly exitCode?: number;
+    readonly signal?: string;
+    readonly stderr?: string;
+  } = {},
 ) =>
   new CommandFailed({
     args: redactCommandArgs(args),
     command,
     ...(failure.cause === undefined ? {} : { cause: failure.cause }),
+    ...(failure.exitCode === undefined ? {} : { exitCode: failure.exitCode }),
+    ...(failure.signal === undefined ? {} : { signal: failure.signal }),
     ...(failure.stderr ? { stderr: failure.stderr } : {}),
   });
 
@@ -102,7 +109,10 @@ export const run = Effect.fn("run")(function* (
     : execution;
 
   if (outcome.exitCode !== 0) {
-    return yield* commandFailed(command, args, { stderr: outcome.stderr });
+    return yield* commandFailed(command, args, {
+      exitCode: outcome.exitCode,
+      stderr: outcome.stderr,
+    });
   }
 });
 
@@ -144,11 +154,16 @@ export const capture = Effect.fn("capture")(function* (
   );
 
   if (result.exitCode !== 0) {
-    return yield* commandFailed(command, args, { stderr: result.stderr });
+    return yield* commandFailed(command, args, {
+      exitCode: result.exitCode,
+      stderr: result.stderr,
+    });
   }
 
   return result.output;
 });
+
+const drainTimeoutMs = 2000;
 
 export const captureForDuration = Effect.fn("captureForDuration")(function* (
   command: string,
@@ -187,12 +202,12 @@ export const captureForDuration = Effect.fn("captureForDuration")(function* (
 
       if (Option.isNone(status)) {
         yield* process.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore);
-        yield* Fiber.join(stdoutFiber).pipe(Effect.ignore);
+        yield* Fiber.join(stdoutFiber).pipe(Effect.timeoutOption(drainTimeoutMs), Effect.ignore);
 
         return yield* Ref.get(stdout);
       }
 
-      yield* Fiber.join(stdoutFiber);
+      yield* Fiber.join(stdoutFiber).pipe(Effect.timeoutOption(drainTimeoutMs));
 
       const exit = status.value;
 
@@ -205,7 +220,10 @@ export const captureForDuration = Effect.fn("captureForDuration")(function* (
 
       const stderr = yield* Fiber.join(stderrFiber);
 
-      return yield* commandFailed(command, args, { stderr: stderr.trim() });
+      return yield* commandFailed(command, args, {
+        ...(exit._tag === "Exited" ? { exitCode: exit.code } : { signal: exit.signal }),
+        stderr: stderr.trim(),
+      });
     }),
   ).pipe(Effect.catchTag("PlatformError", (cause) => Effect.fail(fail(cause))));
 });
