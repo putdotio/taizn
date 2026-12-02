@@ -1,4 +1,4 @@
-import { Console, Context, DateTime, Effect, FileSystem, Stream } from "effect";
+import { Console, Context, DateTime, Effect, FileSystem, Redacted, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process";
 import { spawn } from "node:child_process";
@@ -27,7 +27,6 @@ import {
   CommandTimeout,
   FileSystemFailure,
   InvalidInput,
-  MissingPassword,
   MissingTizenTarget,
   MultipleApplicationsMatched,
   MultipleTargetsConnected,
@@ -173,14 +172,10 @@ export const createProfile = Effect.fn("createProfile")(function* (
     return;
   }
 
-  const password = yield* readPassword(env.certPassword, "Tizen certificate password: ");
-
-  if (!password) {
-    return yield* new MissingPassword({
-      action: "create the signing profile",
-      variable: "TAIZN_CERT_PASSWORD",
-    });
-  }
+  const password = yield* readPassword(env.certPassword, "Tizen certificate password", {
+    action: "create the signing profile",
+    variable: "TAIZN_CERT_PASSWORD",
+  });
 
   const distributorPassword = env.distPassword ?? password;
 
@@ -196,11 +191,11 @@ export const createProfile = Effect.fn("createProfile")(function* (
       "-a",
       certificates.author,
       "-p",
-      password,
+      Redacted.value(password),
       "-d",
       certificates.distributor,
       "-dp",
-      distributorPassword,
+      Redacted.value(distributorPassword),
     ],
     { env: yield* baseChildEnv() },
   );

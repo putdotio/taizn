@@ -89,7 +89,7 @@ const systemFor = (dir: string) =>
     homeDir: Effect.succeed(dir),
     loadEnvFile: () => Effect.void,
     platform: Effect.succeed(process.platform),
-    readSecret: () => Effect.succeed(""),
+    readSecret: () => Effect.succeedNone,
   });
 
 const tempDirs: Array<string> = [];

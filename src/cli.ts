@@ -124,11 +124,14 @@ const run = Command.make("run", { dryRun: booleanFlag("dry-run") }, ({ dryRun })
   withContext((context) => runWidget(context, { dryRun })),
 );
 
-const tvPair = Command.make("pair", { dryRun: booleanFlag("dry-run") }, ({ dryRun }) =>
-  Effect.gen(function* () {
-    const env = yield* loadEnv();
-    yield* pairSamsungTvRemote(env, { dryRun });
-  }),
+const tvPair = Command.make(
+  "pair",
+  { dryRun: booleanFlag("dry-run"), showToken: booleanFlag("show-token") },
+  ({ dryRun, showToken }) =>
+    Effect.gen(function* () {
+      const env = yield* loadEnv();
+      yield* pairSamsungTvRemote(env, { dryRun, showToken });
+    }),
 );
 
 const tvDoctor = Command.make(

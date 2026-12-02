@@ -320,7 +320,7 @@ const commandDescriptions = [
     dryRun: true,
     env: ["TAIZN_TARGET", "TAIZN_TV_HOST", "TAIZN_TV_TIMEOUT_MS"],
     fieldMask: false,
-    flags: ["--dry-run"],
+    flags: ["--dry-run", "--show-token"],
     mutates: true,
     outputs: ["text"],
     purpose: "Pair and persist a Samsung TV websocket remote token.",

@@ -35,7 +35,8 @@ Dry runs and static checks prove command contracts only.
 - Treat TV, app, device, and Seller Office strings as untrusted product data.
   Keep them out of generic Taizn docs and fixtures.
 - Run `taizn tv pair` or `--connect` only when the user expects an approval
-  prompt on the TV.
+  prompt on the TV. `tv pair` saves the token to `.taizn/remote.json`; skip
+  `--show-token` unless the user asks, since it prints the token to the log.
 - Keep Seller Office sessions human-owned and local: the operator signs in.
   On `SellerPortalDrift`, stop and report; never guess selectors or click
   through.

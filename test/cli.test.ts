@@ -19,11 +19,10 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { NodeServices } from "@effect/platform-node";
 import { afterAll, assert, describe, it, vi } from "@effect/vitest";
-import { Console, Effect, Fiber, Layer, Schema } from "effect";
+import { Console, Effect, Fiber, Layer, Redacted, Schema } from "effect";
 import { WebSocketServer } from "ws";
 import { probeAssetUrls } from "../src/assets.js";
 import { TaiznEnv } from "../src/env.js";
-import { SecretReadInterrupted } from "../src/errors.js";
 import { runTaiznCli } from "../src/main.js";
 import { fetchSamsungTvInfo, sendSamsungTvKeys } from "../src/remote.js";
 import { appBuildEnv, needsRosetta, redactCommandArgs, TaiznSystem } from "../src/runtime.js";
@@ -46,12 +45,15 @@ const tempDir = (prefix: string) => {
   return dir;
 };
 
+const withoutTaiznEnv = (source: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(source).filter(([key]) => !key.startsWith("TAIZN_")));
+
 const spawnTaizn = (args: Array<string>, cwd = process.cwd(), env: NodeJS.ProcessEnv = {}) =>
   spawnSync(process.execPath, [cliPath, ...args], {
     cwd,
     encoding: "utf8",
     env: {
-      ...process.env,
+      ...withoutTaiznEnv(process.env),
       ...env,
     },
   });
@@ -70,11 +72,11 @@ const runTaiznInProcess = async (
   const system = Layer.succeed(TaiznSystem)({
     canRunX86_64: Effect.succeed(canRunX86_64),
     cwd: Effect.sync(() => realpathSync(cwd)),
-    env: Effect.succeed({ ...process.env, ...env }),
+    env: Effect.succeed({ ...withoutTaiznEnv(process.env), ...env }),
     homeDir: Effect.sync(() => env.HOME ?? homedir()),
     loadEnvFile: () => Effect.void,
     platform: Effect.succeed(platform),
-    readSecret: () => Effect.fail(new SecretReadInterrupted({})),
+    readSecret: () => Effect.succeedNone,
   });
 
   const status = await Effect.runPromise(
@@ -174,7 +176,7 @@ describe("taizn cli", () => {
     }
 
     const tvPair = described.commands.find((command) => command.command === "tv pair");
-    assert.deepStrictEqual(tvPair?.flags, ["--dry-run"]);
+    assert.deepStrictEqual(tvPair?.flags, ["--dry-run", "--show-token"]);
     const tvPress = described.commands.find((command) => command.command === "tv press");
     assert.include(tvPress?.flags ?? [], "--delay-ms <ms>");
     const tvScript = described.commands.find((command) => command.command === "tv script");
@@ -822,7 +824,7 @@ describe("taizn cli", () => {
         homeDir: Effect.succeed("/Users/tester"),
         loadEnvFile: () => Effect.void,
         platform: Effect.succeed(process.platform),
-        readSecret: () => Effect.succeed("secret"),
+        readSecret: () => Effect.succeedNone,
       }),
       Effect.map((env) => {
         assert.strictEqual(env.PATH, "/bin");
@@ -833,6 +835,57 @@ describe("taizn cli", () => {
       }),
     ),
   );
+
+  it("creates the signing profile without leaking taizn secrets to the Tizen CLI", async () => {
+    const dir = createPackageFixture();
+    mkdirSync(join(dir, ".taizn/certificates"), { recursive: true });
+    writeFileSync(join(dir, ".taizn/certificates/author.p12"), "author");
+    writeFileSync(join(dir, ".taizn/certificates/distributor.p12"), "distributor");
+    writeFileSync(
+      join(dir, "fake-tizen.mjs"),
+      `#!/usr/bin/env node
+        import { writeFileSync } from "node:fs";
+        writeFileSync("profile-call.json", JSON.stringify({
+          args: process.argv.slice(2),
+          taiznKeys: Object.keys(process.env).filter((key) => key.startsWith("TAIZN_")),
+        }));
+      `,
+    );
+    chmodSync(join(dir, "fake-tizen.mjs"), 0o755);
+
+    const missing = await runTaiznInProcess(["profile"], dir, {
+      TAIZN_TIZEN_CLI: join(dir, "fake-tizen.mjs"),
+    });
+
+    assert.strictEqual(missing.status, 1);
+    assert.include(
+      missing.stderr,
+      "TAIZN_CERT_PASSWORD is required to create the signing profile.",
+    );
+
+    const created = await runTaiznInProcess(["profile"], dir, {
+      TAIZN_CERT_PASSWORD: "author-secret",
+      TAIZN_DIST_PASSWORD: "dist-secret",
+      TAIZN_TIZEN_CLI: join(dir, "fake-tizen.mjs"),
+      TAIZN_TV_TOKEN: "tv-secret",
+    });
+
+    assert.strictEqual(created.status, 0);
+    const call = JSON.parse(readFileSync(join(dir, "profile-call.json"), "utf8"));
+    assert.deepStrictEqual(call.taiznKeys, []);
+    assert.include(call.args, "author-secret");
+    assert.include(call.args, "dist-secret");
+
+    const blankDist = await runTaiznInProcess(["profile"], dir, {
+      TAIZN_CERT_PASSWORD: "author-secret",
+      TAIZN_DIST_PASSWORD: "",
+      TAIZN_TIZEN_CLI: join(dir, "fake-tizen.mjs"),
+    });
+
+    assert.strictEqual(blankDist.status, 0);
+    const blankDistCall = JSON.parse(readFileSync(join(dir, "profile-call.json"), "utf8"));
+    assert.strictEqual(blankDistCall.args[blankDistCall.args.indexOf("-dp") + 1], "author-secret");
+  });
 
   it("redacts Tizen password command arguments", async () => {
     assert.deepEqual(redactCommandArgs(["-p", "author", "-dp", "dist"]), [
@@ -1199,9 +1252,15 @@ describe("taizn cli", () => {
       const pair = await runTaiznInProcess(["tv", "pair"], dir);
 
       assert.strictEqual(pair.status, 0);
-      assert.include(pair.stdout, "TAIZN_TV_TOKEN=test-token");
+      assert.notInclude(pair.stdout, "test-token");
       assert.notInclude(requestUrls[0] ?? "", "token=stale-token");
       assert.include(readFileSync(join(dir, ".taizn/remote.json"), "utf8"), "test-token");
+      assert.strictEqual(statSync(join(dir, ".taizn/remote.json")).mode & 0o777, 0o600);
+
+      const shown = await runTaiznInProcess(["tv", "pair", "--show-token"], dir);
+
+      assert.strictEqual(shown.status, 0);
+      assert.include(shown.stdout, "TAIZN_TV_TOKEN=test-token");
 
       const press = await runTaiznInProcess(
         ["tv", "press", "--delay-ms", "1", "KEY_UP", "KEY_ENTER"],
@@ -1276,13 +1335,13 @@ describe("taizn cli", () => {
       tvPort: address.port,
       tvProtocol: "ws",
       tvTimeoutMs: 30_000,
-      tvToken: "test-token",
+      tvToken: Redacted.make("test-token"),
       variant: "development",
     });
 
     const fiber = Effect.runFork(
       sendSamsungTvKeys(env, ["KEY_ENTER"]).pipe(
-        Effect.provide(Layer.mergeAll(NodeServices.layer, TaiznSystem.Live)),
+        Effect.provide(TaiznSystem.Live.pipe(Layer.provideMerge(NodeServices.layer))),
       ),
     );
 
@@ -1598,7 +1657,7 @@ describe("taizn cli", () => {
 
     const fiber = Effect.runFork(
       captureForDuration(command, [pidPath], 30_000).pipe(
-        Effect.provide(Layer.mergeAll(NodeServices.layer, TaiznSystem.Live)),
+        Effect.provide(TaiznSystem.Live.pipe(Layer.provideMerge(NodeServices.layer))),
       ),
     );
 

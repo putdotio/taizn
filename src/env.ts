@@ -3,8 +3,8 @@ import { InvalidEnvironment } from "./errors.js";
 import { TaiznSystem } from "./runtime.js";
 
 const RawTaiznEnv = Schema.Struct({
-  certPassword: Schema.optional(Schema.String),
-  distPassword: Schema.optional(Schema.String),
+  certPassword: Schema.optional(Schema.RedactedFromValue(Schema.String)),
+  distPassword: Schema.optional(Schema.RedactedFromValue(Schema.String)),
   sdb: Schema.optional(Schema.String),
   sellerBrowser: Schema.optional(Schema.String),
   target: Schema.optional(Schema.String),
@@ -15,13 +15,13 @@ const RawTaiznEnv = Schema.Struct({
   tvPort: Schema.optional(Schema.String),
   tvProtocol: Schema.optional(Schema.Literals(["ws", "wss"])),
   tvTimeoutMs: Schema.optional(Schema.String),
-  tvToken: Schema.optional(Schema.String),
+  tvToken: Schema.optional(Schema.RedactedFromValue(Schema.String)),
   variant: Schema.optional(Schema.Literals(["development", "production"])),
 });
 
 export class TaiznEnv extends Schema.Class<TaiznEnv>("TaiznEnv")({
-  certPassword: Schema.optional(Schema.String),
-  distPassword: Schema.optional(Schema.String),
+  certPassword: Schema.optional(Schema.Redacted(Schema.String)),
+  distPassword: Schema.optional(Schema.Redacted(Schema.String)),
   sdb: Schema.optional(Schema.String),
   sellerBrowser: Schema.optional(Schema.String),
   target: Schema.optional(Schema.String),
@@ -32,7 +32,7 @@ export class TaiznEnv extends Schema.Class<TaiznEnv>("TaiznEnv")({
   tvPort: Schema.optional(Schema.Number),
   tvProtocol: Schema.optional(Schema.Literals(["ws", "wss"])),
   tvTimeoutMs: Schema.optional(Schema.Number),
-  tvToken: Schema.optional(Schema.String),
+  tvToken: Schema.optional(Schema.Redacted(Schema.String)),
   variant: Schema.Literals(["development", "production"]),
 }) {}
 
@@ -42,20 +42,20 @@ export const loadEnv = Effect.fn("loadEnv")(function* () {
 
   const raw = yield* Schema.decodeUnknownEffect(RawTaiznEnv)(
     {
-      certPassword: env.TAIZN_CERT_PASSWORD,
-      distPassword: env.TAIZN_DIST_PASSWORD,
-      sdb: env.TAIZN_SDB,
-      sellerBrowser: env.TAIZN_SELLER_BROWSER,
-      target: env.TAIZN_TARGET,
-      tizenCli: env.TAIZN_TIZEN_CLI,
-      tvHost: env.TAIZN_TV_HOST,
-      tvInfoPort: env.TAIZN_TV_INFO_PORT,
-      tvName: env.TAIZN_TV_NAME,
-      tvPort: env.TAIZN_TV_PORT,
-      tvProtocol: env.TAIZN_TV_PROTOCOL,
-      tvTimeoutMs: env.TAIZN_TV_TIMEOUT_MS,
-      tvToken: env.TAIZN_TV_TOKEN,
-      variant: env.TAIZN_VARIANT,
+      certPassword: nonEmpty(env.TAIZN_CERT_PASSWORD),
+      distPassword: nonEmpty(env.TAIZN_DIST_PASSWORD),
+      sdb: nonEmpty(env.TAIZN_SDB),
+      sellerBrowser: nonEmpty(env.TAIZN_SELLER_BROWSER),
+      target: nonEmpty(env.TAIZN_TARGET),
+      tizenCli: nonEmpty(env.TAIZN_TIZEN_CLI),
+      tvHost: nonEmpty(env.TAIZN_TV_HOST),
+      tvInfoPort: nonEmpty(env.TAIZN_TV_INFO_PORT),
+      tvName: nonEmpty(env.TAIZN_TV_NAME),
+      tvPort: nonEmpty(env.TAIZN_TV_PORT),
+      tvProtocol: nonEmpty(env.TAIZN_TV_PROTOCOL),
+      tvTimeoutMs: nonEmpty(env.TAIZN_TV_TIMEOUT_MS),
+      tvToken: nonEmpty(env.TAIZN_TV_TOKEN),
+      variant: nonEmpty(env.TAIZN_VARIANT),
     },
     { errors: "all" },
   ).pipe(Effect.mapError((error) => new InvalidEnvironment({ details: error.message })));
@@ -78,6 +78,8 @@ export const loadEnv = Effect.fn("loadEnv")(function* () {
     variant: raw.variant ?? "development",
   });
 });
+
+const nonEmpty = (value: string | undefined) => (value === "" ? undefined : value);
 
 const parseTvPort = Effect.fn("parseTvPort")(function* (value: string) {
   return yield* parsePort(value, "TAIZN_TV_PORT");

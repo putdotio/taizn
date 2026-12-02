@@ -44,8 +44,9 @@ TAIZN_TV_HOST=<tv-ip> taizn tv pair
 Approve the prompt on the TV. If no prompt appears, check the TV settings for
 IP remote control and device permissions, then retry.
 
-Pairing prints the token as `TAIZN_TV_TOKEN=...` and saves it to
-`.taizn/remote.json`. Keep `.taizn/` ignored and tokens out of commits and logs.
+Pairing saves the token to `.taizn/remote.json` with owner-only permissions.
+`--show-token` also prints it as `TAIZN_TV_TOKEN=...`. Keep `.taizn/` ignored
+and tokens out of commits and logs.
 
 ## Environment
 
