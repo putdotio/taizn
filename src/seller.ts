@@ -606,74 +606,77 @@ const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
 
   let nextId = 1;
 
-  const send = (method: string, params: CdpParams) => {
-    const id = nextId;
-    nextId += 1;
+  const send = (method: string, params: CdpParams) =>
+    Effect.suspend(() => {
+      const id = nextId;
+      nextId += 1;
 
-    return Effect.callback<unknown, SellerBrowserConnectionFailed | SellerPortalProtocolError>(
-      (resume) => {
-        const onMessage = (data: WebSocket.RawData) => {
-          const decoded = decodeCdpMessage(data.toString());
+      return Effect.callback<unknown, SellerBrowserConnectionFailed | SellerPortalProtocolError>(
+        (resume) => {
+          const onMessage = (data: WebSocket.RawData) => {
+            const decoded = decodeCdpMessage(data.toString());
 
-          if (Result.isFailure(decoded)) {
+            if (Result.isFailure(decoded)) {
+              resume(
+                Effect.fail(
+                  SellerPortalProtocolError.make({ details: "invalid DevTools response" }),
+                ),
+              );
+
+              return;
+            }
+
+            const message = decoded.success;
+
+            if (message.id !== id) {
+              return;
+            }
+
             resume(
-              Effect.fail(SellerPortalProtocolError.make({ details: "invalid DevTools response" })),
+              message.error
+                ? Effect.fail(
+                    SellerPortalProtocolError.make({
+                      details: `${method}: ${message.error.message}`,
+                    }),
+                  )
+                : Effect.succeed(message.result),
             );
+          };
 
-            return;
-          }
+          const onClose = () => {
+            resume(
+              Effect.fail(
+                connectionFailed(new Error("DevTools websocket closed", { cause: socketError })),
+              ),
+            );
+          };
 
-          const message = decoded.success;
+          socket.on("message", onMessage);
+          socket.once("close", onClose);
+          socket.send(JSON.stringify({ id, method, params }), (cause) => {
+            if (cause) {
+              resume(Effect.fail(connectionFailed(cause)));
+            }
+          });
 
-          if (message.id !== id) {
-            return;
-          }
-
-          resume(
-            message.error
-              ? Effect.fail(
-                  SellerPortalProtocolError.make({
-                    details: `${method}: ${message.error.message}`,
-                  }),
-                )
-              : Effect.succeed(message.result),
-          );
-        };
-
-        const onClose = () => {
-          resume(
+          return Effect.sync(() => {
+            socket.off("message", onMessage);
+            socket.off("close", onClose);
+          });
+        },
+      ).pipe(
+        Effect.timeoutOrElse({
+          duration: SELLER_TIMEOUT_MS,
+          orElse: () =>
             Effect.fail(
-              connectionFailed(new Error("DevTools websocket closed", { cause: socketError })),
+              SellerPortalProtocolError.make({
+                cause: new Error(`DevTools request ${id} did not receive a response`),
+                details: `${method} request ${id} timed out after ${SELLER_TIMEOUT_MS}ms`,
+              }),
             ),
-          );
-        };
-
-        socket.on("message", onMessage);
-        socket.once("close", onClose);
-        socket.send(JSON.stringify({ id, method, params }), (cause) => {
-          if (cause) {
-            resume(Effect.fail(connectionFailed(cause)));
-          }
-        });
-
-        return Effect.sync(() => {
-          socket.off("message", onMessage);
-          socket.off("close", onClose);
-        });
-      },
-    ).pipe(
-      Effect.timeoutOrElse({
-        duration: SELLER_TIMEOUT_MS,
-        orElse: () =>
-          Effect.fail(
-            SellerPortalProtocolError.make({
-              cause: new Error(`DevTools request ${id} did not receive a response`),
-              details: `${method} request ${id} timed out after ${SELLER_TIMEOUT_MS}ms`,
-            }),
-          ),
-      }),
-    );
-  };
+        }),
+      );
+    });
 
   return { send };
 });

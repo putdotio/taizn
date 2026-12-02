@@ -284,6 +284,21 @@ describe("taizn cli", () => {
     }
   });
 
+  it("sends each Seller Office evaluation retry as a new CDP request", async () => {
+    const dir = tempDir("taizn-seller-retry-");
+    const fixture = await startFakeSellerBrowser(dir, { applications: [], state: "ready" }, [], 2);
+
+    try {
+      const result = await runTaiznInProcess(["seller", "apps", "list", "--json"], dir);
+
+      assert.strictEqual(result.status, 0);
+      assert.strictEqual(fixture.evaluateIds.length, 3);
+      assert.strictEqual(new Set(fixture.evaluateIds).size, 3);
+    } finally {
+      fixture.close();
+    }
+  });
+
   it("fails clearly when Seller Office is signed out", async () => {
     const dir = tempDir("taizn-seller-signed-out-");
     const fixture = await startFakeSellerBrowser(dir, { state: "signedOut" });
@@ -3436,8 +3451,10 @@ const startFakeSellerBrowser = async (
   dir: string,
   extraction: SellerExtractionFixture,
   unansweredMethods: ReadonlyArray<string> = [],
+  loadingEvaluations = 0,
 ) => {
   const methods: Array<string> = [];
+  const evaluateIds: Array<number> = [];
   const httpPaths: Array<string> = [];
   const websocketServer = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await waitForServer(websocketServer);
@@ -3458,12 +3475,18 @@ const startFakeSellerBrowser = async (
         return;
       }
 
+      if (request.method === "Runtime.evaluate") {
+        evaluateIds.push(request.id);
+      }
+
+      const value = evaluateIds.length <= loadingEvaluations ? { state: "loading" } : extraction;
+
       socket.send(
         JSON.stringify({
           id: request.id,
           result:
             request.method === "Runtime.evaluate"
-              ? { result: { type: "object", value: extraction } }
+              ? { result: { type: "object", value } }
               : { frameId: "fixture" },
         }),
       );
@@ -3505,6 +3528,7 @@ const startFakeSellerBrowser = async (
       httpServer.close();
       websocketServer.close();
     },
+    evaluateIds,
     httpPaths,
     methods,
   };
