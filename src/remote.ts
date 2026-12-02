@@ -540,6 +540,14 @@ const saveRemoteState = Effect.fn("saveRemoteState")(function* (options: SavedRe
     ),
   );
   yield* fs
+    .remove(paths.remoteStatePath, { force: true })
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new FileSystemFailure({ cause, operation: "remove", path: paths.remoteStatePath }),
+      ),
+    );
+  yield* fs
     .writeFileString(paths.remoteStatePath, `${JSON.stringify(state, null, 2)}\n`, {
       mode: 0o600,
     })
@@ -547,14 +555,6 @@ const saveRemoteState = Effect.fn("saveRemoteState")(function* (options: SavedRe
       Effect.mapError(
         (cause) =>
           new FileSystemFailure({ cause, operation: "write", path: paths.remoteStatePath }),
-      ),
-    );
-  yield* fs
-    .chmod(paths.remoteStatePath, 0o600)
-    .pipe(
-      Effect.mapError(
-        (cause) =>
-          new FileSystemFailure({ cause, operation: "chmod", path: paths.remoteStatePath }),
       ),
     );
 });
