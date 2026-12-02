@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, assert, describe, it } from "@effect/vitest";
+import type { Schema } from "effect";
 import {
   envFlagEnabled,
   failedFetchProbes,
@@ -296,7 +297,7 @@ PUBLIC_PUTIO_API_URL=https://example.invalid
 });
 
 function writeTemplate(
-  template: unknown = {
+  template: Schema.Json = {
     widget: {
       variants: {
         development: {

@@ -1,5 +1,5 @@
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { Console, Effect, FileSystem, Predicate } from "effect";
+import { Console, Effect, FileSystem, Predicate, Schema } from "effect";
 import { FileSystemFailure, InvalidInput, InvalidJson } from "./errors.js";
 import { getPaths } from "./runtime.js";
 
@@ -38,7 +38,7 @@ export const parseJson = Effect.fn("parseJson")(function* (source: string, file:
   });
 });
 
-export const resolveOutputPath = Effect.fn("resolveOutputPath")(function* (requestedPath: string) {
+const resolveOutputPath = Effect.fn("resolveOutputPath")(function* (requestedPath: string) {
   const paths = yield* getPaths();
 
   const resolved = isAbsolute(requestedPath)
@@ -69,31 +69,31 @@ export const resolveOutputPath = Effect.fn("resolveOutputPath")(function* (reque
   for (const segment of rel.split(sep)) {
     const candidate = resolve(physical, segment);
 
-    const canonical = yield* fs
-      .realPath(candidate)
-      .pipe(
-        Effect.catch((error) =>
-          error.reason._tag === "NotFound"
-            ? Effect.succeed(undefined)
-            : Effect.fail(
-                new FileSystemFailure({ cause: error, operation: "realpath", path: candidate }),
-              ),
-        ),
-      );
+    const canonical = yield* fs.realPath(candidate).pipe(
+      Effect.catchReason(
+        "PlatformError",
+        "NotFound",
+        () => Effect.undefined,
+        (_reason, error) =>
+          Effect.fail(
+            new FileSystemFailure({ cause: error, operation: "realpath", path: candidate }),
+          ),
+      ),
+    );
 
     if (canonical === undefined) {
       // SAFETY: realpath also reports NotFound for a dangling link; never write through one.
-      const link = yield* fs
-        .readLink(candidate)
-        .pipe(
-          Effect.catch((error) =>
-            error.reason._tag === "NotFound"
-              ? Effect.succeed(undefined)
-              : Effect.fail(
-                  new FileSystemFailure({ cause: error, operation: "readlink", path: candidate }),
-                ),
-          ),
-        );
+      const link = yield* fs.readLink(candidate).pipe(
+        Effect.catchReason(
+          "PlatformError",
+          "NotFound",
+          () => Effect.undefined,
+          (_reason, error) =>
+            Effect.fail(
+              new FileSystemFailure({ cause: error, operation: "readlink", path: candidate }),
+            ),
+        ),
+      );
 
       if (link !== undefined) {
         return yield* new InvalidInput({
@@ -126,9 +126,9 @@ export const resolveOutputPath = Effect.fn("resolveOutputPath")(function* (reque
 const escapesDirectory = (path: string) =>
   path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path);
 
-export const writeJsonArtifact = Effect.fn("writeJsonArtifact")(function* (
+export const writeJsonArtifact = Effect.fn("writeJsonArtifact")(function* <A>(
   requestedPath: string,
-  value: unknown,
+  value: A,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* resolveOutputPath(requestedPath);
@@ -167,37 +167,34 @@ export const emitResult = Effect.fn("emitResult")(function* <A>(
   }
 });
 
-export const jsonForOutput = Effect.fn("jsonForOutput")(function* (
-  value: unknown,
+type JsonSelection = { [key: string]: Schema.Json };
+
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
+
+const jsonForOutput = Effect.fn("jsonForOutput")(function* <A>(
+  value: A,
   options: JsonOutputOptions = {},
 ) {
-  const selected = yield* selectJsonFields(value, options.fields);
-
-  return JSON.stringify(selected);
-});
-
-export const selectJsonFields = Effect.fn("selectJsonFields")(function* (
-  value: unknown,
-  fields: string | undefined,
-) {
-  const fieldPaths = yield* parseFields(fields);
+  const fieldPaths = yield* parseFields(options.fields);
 
   if (fieldPaths.length === 0) {
-    return value;
+    return JSON.stringify(value);
   }
 
-  const selected: Record<string, unknown> = {};
+  const json = yield* decodeJson(JSON.stringify(value)).pipe(Effect.orDie);
+  const selected: JsonSelection = {};
+  const branches = new Map<string, JsonSelection>([["", selected]]);
 
   for (const fieldPath of fieldPaths) {
     const segments = fieldPath.split(".");
-    const fieldValue = readPath(value, segments);
+    const fieldValue = readPath(json, segments);
 
     if (fieldValue !== undefined) {
-      setPath(selected, segments, fieldValue);
+      setPath(branches, segments, fieldValue);
     }
   }
 
-  return selected;
+  return JSON.stringify(selected);
 });
 
 export const validateAgentResourceInput = Effect.fn("validateAgentResourceInput")(function* (
@@ -245,39 +242,58 @@ const parseFields = Effect.fn("parseFields")(function* (fields: string | undefin
   return parsed;
 });
 
-const readPath = (source: unknown, segments: ReadonlyArray<string>) => {
-  let current = source;
+const readPath = (source: Schema.Json, segments: ReadonlyArray<string>) => {
+  let current: Schema.Json | undefined = source;
 
   for (const segment of segments) {
-    if (!Predicate.isObjectOrArray(current)) {
+    if (
+      current === undefined ||
+      current === null ||
+      Predicate.isString(current) ||
+      Predicate.isNumber(current) ||
+      Predicate.isBoolean(current)
+    ) {
       return undefined;
     }
 
-    current = Reflect.get(current, segment);
+    const entries: ReadonlyArray<[string, Schema.Json]> = Object.entries(current);
+    current =
+      segment === "length" && Array.isArray(current)
+        ? entries.length
+        : entries.find(([key]) => key === segment)?.[1];
   }
 
   return current;
 };
 
 const setPath = (
-  target: Record<string, unknown>,
+  branches: Map<string, JsonSelection>,
   segments: ReadonlyArray<string>,
-  value: unknown,
+  value: Schema.Json,
 ) => {
-  let current = target;
+  const leaf = segments.at(-1) ?? "";
+  let path = "";
+  let current = branches.get("") ?? {};
 
-  for (const [index, segment] of segments.entries()) {
-    if (index === segments.length - 1) {
-      current[segment] = value;
+  for (const segment of segments.slice(0, -1)) {
+    const parentPath = path;
+    path = parentPath ? `${parentPath}.${segment}` : segment;
+    const existing = branches.get(path);
 
+    if (existing) {
+      current = existing;
+    } else if (Object.hasOwn(current, segment)) {
       return;
+    } else {
+      const next: JsonSelection = {};
+      current[segment] = next;
+      branches.set(path, next);
+      current = next;
     }
-
-    const existing = current[segment];
-    const next: Record<string, unknown> = Predicate.isObject(existing) ? existing : {};
-    current[segment] = next;
-    current = next;
   }
+
+  current[leaf] = value;
+  branches.delete(path ? `${path}.${leaf}` : leaf);
 };
 
 const causeToMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));

@@ -1,4 +1,4 @@
-import { Context, Effect, Fiber, Option, Predicate, Redacted, Ref, Stream } from "effect";
+import { Context, Effect, Fiber, Match, Option, Predicate, Redacted, Ref, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { CommandFailed, CommandTimeout } from "./errors.js";
 import { baseChildEnv, getPaths, withTizenPath } from "./runtime.js";
@@ -46,11 +46,11 @@ const commandFailed = (
 ) =>
   new CommandFailed({
     args: redactCommandArgs(args),
+    cause: failure.cause,
     command,
-    ...(failure.cause === undefined ? {} : { cause: failure.cause }),
-    ...(failure.exitCode === undefined ? {} : { exitCode: failure.exitCode }),
-    ...(failure.signal === undefined ? {} : { signal: failure.signal }),
-    ...(failure.stderr ? { stderr: failure.stderr } : {}),
+    exitCode: failure.exitCode,
+    signal: failure.signal,
+    stderr: failure.stderr || undefined,
   });
 
 const commandTimeout = (command: string, args: ReadonlyArray<CommandArg>, timeoutMs: number) =>
@@ -209,12 +209,14 @@ export const captureForDuration = Effect.fn("captureForDuration")(function* (
 
       yield* Fiber.join(stdoutFiber).pipe(Effect.timeoutOption(drainTimeoutMs));
 
-      const exit = status.value;
+      const stopped = Match.value(status.value).pipe(
+        Match.tagsExhaustive({
+          Exited: ({ code }) => code === 0,
+          Signaled: ({ signal }) => signal === "SIGTERM",
+        }),
+      );
 
-      if (
-        (exit._tag === "Exited" && exit.code === 0) ||
-        (exit._tag === "Signaled" && exit.signal === "SIGTERM")
-      ) {
+      if (stopped) {
         return yield* Ref.get(stdout);
       }
 
@@ -224,7 +226,12 @@ export const captureForDuration = Effect.fn("captureForDuration")(function* (
       );
 
       return yield* commandFailed(command, args, {
-        ...(exit._tag === "Exited" ? { exitCode: exit.code } : { signal: exit.signal }),
+        ...Match.value(status.value).pipe(
+          Match.tagsExhaustive({
+            Exited: ({ code }) => ({ exitCode: code }),
+            Signaled: ({ signal }) => ({ signal }),
+          }),
+        ),
         stderr: stderr.trim(),
       });
     }),

@@ -1,40 +1,32 @@
-import uinaf, { env, ignorePatterns } from "@uinaf/oxlint-config/effect/vite-plus";
+import { correctness, strict } from "@effect/tsgo/oxlint-presets";
+import uinaf, { env, ignorePatterns, options } from "@uinaf/oxlint-config/effect/vite-plus";
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   lint: {
-    extends: [uinaf],
+    extends: [uinaf, correctness, strict],
     env,
     ignorePatterns,
-    rules: {
-      "@nkzw/no-instanceof": "off",
-      "anti-slop-effect/no-manual-effect-error-tag": "off",
-      "anti-slop-effect/no-manual-tag-comparison": "off",
-      "anti-slop-effect/prefer-effect-match": "off",
-      "anti-slop/no-runtime-typeof": "off",
-      "anti-slop/no-unknown-parameters": "off",
-      "quality/no-conditional-empty-object-spread": "off",
-      "quality/no-known-value-widening": "off",
-      "quality/no-reflect-get": "off",
-      "quality/no-unknown-returns": "off",
-      "quality/no-unsafe-dictionary-type": "off",
-      "typescript/no-unsafe-argument": "off",
-      "typescript/no-unsafe-assignment": "off",
-      "typescript/no-unsafe-call": "off",
-      "typescript/no-unsafe-return": "off",
-      "typescript/no-unsafe-type-assertion": "off",
+    options: {
+      ...options,
+      typeCheck: true,
     },
     overrides: [
       {
         files: ["live-test/**"],
         rules: {
+          "anti-slop/no-runtime-typeof": "off",
+          "anti-slop/no-unknown-parameters": "off",
           "no-console": "off",
+          "quality/no-unknown-returns": "off",
+          "quality/no-unsafe-dictionary-type": "off",
+          "typescript/no-unsafe-assignment": "off",
         },
       },
       {
-        files: ["test/seller.test.ts"],
+        files: ["src/remote.ts"],
         rules: {
-          "unicorn/prefer-structured-clone": "off",
+          "@nkzw/no-instanceof": "off",
         },
       },
     ],

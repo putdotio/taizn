@@ -34,7 +34,7 @@ type Certificates = {
   readonly distributor: string;
 };
 
-export type SdbDevice = {
+type SdbDevice = {
   readonly id: string;
   readonly label: string;
   readonly state: string;

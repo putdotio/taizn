@@ -1,8 +1,11 @@
 import { Effect, FileSystem, Schema } from "effect";
-import { ConfigNotFound, FileSystemFailure, InvalidConfig, InvalidJson } from "./errors.js";
+import { ConfigNotFound, FileSystemFailure, InvalidConfig } from "./errors.js";
+import { parseJson } from "./io.js";
 import { getPaths } from "./runtime.js";
 
-export class TizenVariant extends Schema.Class<TizenVariant>("TizenVariant")({
+export class TizenVariant extends Schema.Class<TizenVariant, { readonly brand: unique symbol }>(
+  "TizenVariant",
+)({
   applicationId: Schema.NonEmptyString,
   bundleName: Schema.NonEmptyString,
   excludeFiles: Schema.optional(Schema.Array(Schema.NonEmptyString)),
@@ -14,23 +17,31 @@ export class TizenVariant extends Schema.Class<TizenVariant>("TizenVariant")({
   rewriteAssetUrls: Schema.optional(Schema.Boolean),
 }) {}
 
-class BuildConfig extends Schema.Class<BuildConfig>("BuildConfig")({
+class BuildConfig extends Schema.Class<BuildConfig, { readonly brand: unique symbol }>(
+  "BuildConfig",
+)({
   command: Schema.NonEmptyArray(Schema.NonEmptyString),
   output: Schema.NonEmptyString,
   requiredFiles: Schema.optional(Schema.Array(Schema.NonEmptyString)),
 }) {}
 
-class SigningConfig extends Schema.Class<SigningConfig>("SigningConfig")({
+class SigningConfig extends Schema.Class<SigningConfig, { readonly brand: unique symbol }>(
+  "SigningConfig",
+)({
   certificateDir: Schema.NonEmptyString,
   profile: Schema.NonEmptyString,
 }) {}
 
-class WidgetVariants extends Schema.Class<WidgetVariants>("WidgetVariants")({
+class WidgetVariants extends Schema.Class<WidgetVariants, { readonly brand: unique symbol }>(
+  "WidgetVariants",
+)({
   development: TizenVariant,
   production: TizenVariant,
 }) {}
 
-class WidgetConfig extends Schema.Class<WidgetConfig>("WidgetConfig")({
+class WidgetConfig extends Schema.Class<WidgetConfig, { readonly brand: unique symbol }>(
+  "WidgetConfig",
+)({
   configXml: Schema.NonEmptyString,
   excludeFiles: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   indexHtml: Schema.NonEmptyString,
@@ -39,7 +50,9 @@ class WidgetConfig extends Schema.Class<WidgetConfig>("WidgetConfig")({
   variants: WidgetVariants,
 }) {}
 
-export class TizenConfig extends Schema.Class<TizenConfig>("TizenConfig")({
+export class TizenConfig extends Schema.Class<TizenConfig, { readonly brand: unique symbol }>(
+  "TizenConfig",
+)({
   build: BuildConfig,
   signing: SigningConfig,
   widget: WidgetConfig,
@@ -73,14 +86,9 @@ export const loadConfig = Effect.fn("loadConfig")(function* () {
 });
 
 const decodeConfig = Effect.fn("decodeConfig")(function* (source: string) {
-  const json = yield* Effect.try({
-    try: () => JSON.parse(source),
-    catch: (cause) => new InvalidJson({ details: causeToMessage(cause), file: "taizn.json" }),
-  });
+  const json = yield* parseJson(source, "taizn.json");
 
   return yield* Schema.decodeUnknownEffect(TizenConfig)(json, { errors: "all" }).pipe(
     Effect.mapError((error) => new InvalidConfig({ details: error.message })),
   );
 });
-
-const causeToMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));

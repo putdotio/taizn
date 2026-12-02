@@ -19,7 +19,7 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { NodeServices } from "@effect/platform-node";
 import { afterAll, assert, describe, it, vi } from "@effect/vitest";
-import { Console, Effect, Fiber, Layer, Redacted, Schema } from "effect";
+import { Console, Effect, Fiber, Layer, Predicate, Redacted, Schema } from "effect";
 import { WebSocketServer } from "ws";
 import { probeAssetUrls } from "../src/assets.js";
 import { TaiznEnv } from "../src/env.js";
@@ -365,7 +365,7 @@ describe("taizn cli", () => {
       await waitForHttpServer(server);
       const address = server.address();
 
-      if (!address || typeof address === "string") {
+      if (!address || Predicate.isString(address)) {
         server.close();
         throw new Error("Expected DevTools HTTP address.");
       }
@@ -623,6 +623,18 @@ describe("taizn cli", () => {
     assert.deepStrictEqual(JSON.parse(result.stdout), {
       applications: { 0: { id: "Example.app" } },
     });
+
+    const length = await runTaiznInProcess(
+      ["apps", "--json", "--fields", "applications.length", "example"],
+      dir,
+      {
+        TAIZN_SDB: join(dir, "fake-sdb.mjs"),
+        TAIZN_TARGET: "127.0.0.1:26101",
+      },
+    );
+
+    assert.strictEqual(length.status, 0);
+    assert.deepStrictEqual(JSON.parse(length.stdout), { applications: { length: 1 } });
   });
 
   it("prints only JSON for installed applications when auto-picking one target", async () => {
@@ -966,8 +978,7 @@ describe("taizn cli", () => {
     });
 
     assert.strictEqual(blankDist.status, 0);
-    const blankDistCall = JSON.parse(readFileSync(join(dir, "profile-call.json"), "utf8"));
-    assert.strictEqual(blankDistCall.args[blankDistCall.args.indexOf("-dp") + 1], "author-secret");
+    assert.include(readFileSync(join(dir, "profile-call.json"), "utf8"), '"-dp","author-secret"');
 
     chmodSync(join(dir, "fake-tizen.mjs"), 0o644);
 
@@ -1044,7 +1055,7 @@ describe("taizn cli", () => {
       await waitForHttpServer(server);
       const address = server.address();
 
-      if (!address || typeof address === "string") {
+      if (!address || Predicate.isString(address)) {
         throw new Error("Expected TCP HTTP test server address.");
       }
 
@@ -1088,7 +1099,7 @@ describe("taizn cli", () => {
       await waitForHttpServer(server);
       const address = server.address();
 
-      if (!address || typeof address === "string") {
+      if (!address || Predicate.isString(address)) {
         throw new Error("Expected TCP HTTP test server address.");
       }
 
@@ -1154,13 +1165,13 @@ describe("taizn cli", () => {
     const infoAddress = infoServer.address();
     const remoteAddress = remoteServer.address();
 
-    if (!infoAddress || typeof infoAddress === "string") {
+    if (!infoAddress || Predicate.isString(infoAddress)) {
       infoServer.close();
       remoteServer.close();
       throw new Error("Expected TCP HTTP test server address.");
     }
 
-    if (!remoteAddress || typeof remoteAddress === "string") {
+    if (!remoteAddress || Predicate.isString(remoteAddress)) {
       infoServer.close();
       remoteServer.close();
       throw new Error("Expected TCP websocket test server address.");
@@ -1254,6 +1265,29 @@ describe("taizn cli", () => {
     }
   });
 
+  it("reports a non-JSON Samsung TV info body as a connection failure", async () => {
+    const server = createServer((_request, response) => {
+      response.end("<html></html>");
+    });
+
+    try {
+      await waitForHttpServer(server);
+      const address = server.address();
+
+      if (!address || Predicate.isString(address)) {
+        throw new Error("Expected TCP HTTP test server address.");
+      }
+
+      const error = await Effect.runPromise(
+        fetchSamsungTvInfo("127.0.0.1", { port: address.port }).pipe(Effect.flip),
+      );
+
+      assert.strictEqual(error._tag, "TvRemoteConnectionFailed");
+    } finally {
+      server.close();
+    }
+  });
+
   it("times out stalled Samsung TV info requests", async () => {
     const server = createServer((_request, _response) => {});
 
@@ -1261,7 +1295,7 @@ describe("taizn cli", () => {
       await waitForHttpServer(server);
       const address = server.address();
 
-      if (!address || typeof address === "string") {
+      if (!address || Predicate.isString(address)) {
         throw new Error("Expected TCP HTTP test server address.");
       }
 
@@ -1294,7 +1328,7 @@ describe("taizn cli", () => {
 
     const address = server.address();
 
-    if (!address || typeof address === "string") {
+    if (!address || Predicate.isString(address)) {
       server.close();
       throw new Error("Expected TCP websocket test server address.");
     }
@@ -1412,7 +1446,7 @@ describe("taizn cli", () => {
 
     const address = server.address();
 
-    if (!address || typeof address === "string") {
+    if (!address || Predicate.isString(address)) {
       server.close();
       throw new Error("Expected TCP websocket test server address.");
     }
@@ -1783,7 +1817,7 @@ describe("taizn cli", () => {
     const lines = result.stdout
       .trim()
       .split("\n")
-      .map((line) => JSON.parse(line));
+      .map((line) => parseLogLineJson(line));
 
     assert.lengthOf(lines, 1);
     assert.include(lines[0].line, "Example");
@@ -1806,7 +1840,7 @@ describe("taizn cli", () => {
     const lines = result.stdout
       .trim()
       .split("\n")
-      .map((line) => JSON.parse(line));
+      .map((line) => parseLogLineJson(line));
 
     assert.lengthOf(lines, 1);
     assert.include(lines[0].line, "Example");
@@ -1881,7 +1915,7 @@ describe("taizn cli", () => {
       await waitForHttpServer(server);
       const address = server.address();
 
-      if (!address || typeof address === "string") {
+      if (!address || Predicate.isString(address)) {
         throw new Error("Expected TCP HTTP test server address.");
       }
 
@@ -1916,7 +1950,7 @@ describe("taizn cli", () => {
       await waitForHttpServer(server);
       const address = server.address();
 
-      if (!address || typeof address === "string") {
+      if (!address || Predicate.isString(address)) {
         throw new Error("Expected TCP HTTP test server address.");
       }
 
@@ -1996,7 +2030,7 @@ describe("taizn cli", () => {
     });
 
     assert.strictEqual(result.status, 1);
-    const validation = JSON.parse(result.stdout);
+    const validation = parseValidationJson(result.stdout);
     assert.strictEqual(validation.ok, false);
     assert.include(validation.problems[0] ?? "", "applicationId");
   });
@@ -2014,7 +2048,7 @@ describe("taizn cli", () => {
     });
 
     assert.strictEqual(result.status, 1);
-    const validation = JSON.parse(result.stdout);
+    const validation = parseValidationJson(result.stdout);
     assert.strictEqual(validation.ok, false);
     assert.include(validation.problems.join("\n"), "applicationId");
     assert.include(validation.problems.join("\n"), "packageId");
@@ -2039,7 +2073,7 @@ describe("taizn cli", () => {
     });
 
     assert.strictEqual(result.status, 1);
-    const validation = JSON.parse(result.stdout);
+    const validation = parseValidationJson(result.stdout);
     assert.strictEqual(validation.ok, false);
     assert.include(validation.problems.join("\n"), "archive applicationId");
     assert.include(validation.problems.join("\n"), "archive packageId");
@@ -2056,7 +2090,7 @@ describe("taizn cli", () => {
 
     assert.strictEqual(result.status, 0);
     assert.strictEqual(result.stderr, "");
-    const validation = JSON.parse(result.stdout);
+    const validation = parseValidationJson(result.stdout);
     assert.strictEqual(validation.ok, true);
     assert.deepStrictEqual(validation.problems, []);
   });
@@ -2146,9 +2180,9 @@ describe("taizn cli", () => {
     });
 
     assert.strictEqual(special.status, 1);
-    assert.include(JSON.parse(special.stdout).problems.join("\n"), "letters, numbers");
+    assert.include(parseValidationJson(special.stdout).problems.join("\n"), "letters, numbers");
     assert.strictEqual(long.status, 1);
-    assert.include(JSON.parse(long.stdout).problems.join("\n"), "100 bytes");
+    assert.include(parseValidationJson(long.stdout).problems.join("\n"), "100 bytes");
   });
 
   it("reports actionable signed WGT submission problems", async () => {
@@ -2171,7 +2205,7 @@ describe("taizn cli", () => {
     });
 
     assert.strictEqual(result.status, 1);
-    const validation = JSON.parse(result.stdout);
+    const validation = parseValidationJson(result.stdout);
     assert.include(validation.problems.join("\n"), "lowercase .wgt");
     assert.include(validation.problems.join("\n"), "widget version");
     assert.include(validation.problems.join("\n"), "required Tizen version");
@@ -2974,7 +3008,7 @@ const TvInfoJsonSchema = Schema.Struct({
     mode: Schema.optional(Schema.String),
   }),
   host: Schema.String,
-  infoPort: Schema.Number,
+  infoPort: Schema.Finite,
   ip: Schema.String,
   model: Schema.optional(Schema.String),
   name: Schema.String,
@@ -2988,12 +3022,12 @@ const TvInfoJsonSchema = Schema.Struct({
 type TvInfoJson = typeof TvInfoJsonSchema.Type;
 
 const TvPressJsonSchema = Schema.Struct({
-  delayMs: Schema.Number,
-  keyCount: Schema.Number,
+  delayMs: Schema.Finite,
+  keyCount: Schema.Finite,
   keys: Schema.Array(Schema.String),
   target: Schema.Struct({
     host: Schema.String,
-    port: Schema.Number,
+    port: Schema.Finite,
     protocol: Schema.Literals(["ws", "wss"]),
     url: Schema.String,
   }),
@@ -3025,7 +3059,7 @@ const TvDoctorJsonSchema = Schema.Struct({
     model: Schema.optional(Schema.String),
     name: Schema.optional(Schema.String),
     ok: Schema.Boolean,
-    port: Schema.Number,
+    port: Schema.Finite,
     remote: Schema.optional(Schema.String),
     remoteAvailable: Schema.optional(Schema.Boolean),
     tokenAuth: Schema.optional(Schema.Boolean),
@@ -3041,10 +3075,10 @@ const TvDoctorJsonSchema = Schema.Struct({
       tokenReturned: Schema.optional(Schema.Boolean),
     }),
     name: Schema.String,
-    port: Schema.Number,
+    port: Schema.Finite,
     protocol: Schema.Literals(["ws", "wss"]),
     target: Schema.optional(Schema.String),
-    timeoutMs: Schema.Number,
+    timeoutMs: Schema.Finite,
     tokenConfigured: Schema.Boolean,
     tokenSource: Schema.String,
   }),
@@ -3053,7 +3087,7 @@ const TvDoctorJsonSchema = Schema.Struct({
     host: Schema.optional(Schema.String),
     name: Schema.optional(Schema.String),
     path: Schema.String,
-    port: Schema.optional(Schema.Number),
+    port: Schema.optional(Schema.Finite),
     protocol: Schema.optional(Schema.Literals(["ws", "wss"])),
     status: Schema.String,
     tokenConfigured: Schema.Boolean,
@@ -3081,10 +3115,10 @@ type DescribeJson = typeof DescribeJsonSchema.Type;
 const TvScriptJsonSchema = Schema.Struct({
   dryRun: Schema.Boolean,
   file: Schema.String,
-  keyCount: Schema.Number,
+  keyCount: Schema.Finite,
   steps: Schema.Array(
     Schema.Struct({
-      delayMs: Schema.Number,
+      delayMs: Schema.Finite,
       keys: Schema.Array(Schema.String),
     }),
   ),
@@ -3093,7 +3127,7 @@ const TvScriptJsonSchema = Schema.Struct({
 type TvScriptJson = typeof TvScriptJsonSchema.Type;
 
 const LogsJsonSchema = Schema.Struct({
-  lineCount: Schema.Number,
+  lineCount: Schema.Finite,
   lines: Schema.Array(Schema.String),
   target: Schema.String,
 });
@@ -3135,7 +3169,7 @@ const SellerApplicationsJsonSchema = Schema.Struct({
 type SellerApplicationsJson = typeof SellerApplicationsJsonSchema.Type;
 
 const CdpRequestSchema = Schema.Struct({
-  id: Schema.Number,
+  id: Schema.Finite,
   method: Schema.String,
 });
 
@@ -3159,7 +3193,7 @@ const InspectJsonSchema = Schema.Struct({
     packageId: Schema.String,
     privileges: Schema.Array(Schema.String),
   }),
-  entryCount: Schema.Number,
+  entryCount: Schema.Finite,
 });
 
 type InspectJson = typeof InspectJsonSchema.Type;
@@ -3168,7 +3202,7 @@ const SubmissionManifestJsonSchema = Schema.Struct({
   file: Schema.Struct({
     name: Schema.String,
     sha256: Schema.String,
-    size: Schema.Number,
+    size: Schema.Finite,
   }),
   schemaVersion: Schema.Literal(1),
   signatures: Schema.Struct({
@@ -3210,6 +3244,23 @@ const parseApplicationsJson = (text: string): ApplicationsJson => {
 
   return Schema.decodeUnknownSync(ApplicationsJsonSchema)(inventory);
 };
+
+const parseValidationJson = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ ok: Schema.Boolean, problems: Schema.Array(Schema.String) }),
+  ),
+);
+
+const parseLogLineJson = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      app: Schema.optional(Schema.String),
+      index: Schema.Finite,
+      line: Schema.String,
+      target: Schema.String,
+    }),
+  ),
+);
 
 const parseCheckJson = (text: string): CheckJson => {
   const check: unknown = JSON.parse(text);
@@ -3399,9 +3450,15 @@ const waitForFile = async (path: string) => {
   throw new Error(`Timed out waiting for ${path}`);
 };
 
+type SellerExtractionFixture = {
+  readonly applications?: ReadonlyArray<Readonly<Record<string, string>>>;
+  readonly details?: string;
+  readonly state: "drift" | "loading" | "ready" | "signedOut";
+};
+
 const startFakeSellerBrowser = async (
   dir: string,
-  extraction: unknown,
+  extraction: SellerExtractionFixture,
   unansweredMethods: ReadonlyArray<string> = [],
   loadingEvaluations = 0,
 ) => {
@@ -3412,7 +3469,7 @@ const startFakeSellerBrowser = async (
   await waitForServer(websocketServer);
   const websocketAddress = websocketServer.address();
 
-  if (!websocketAddress || typeof websocketAddress === "string") {
+  if (!websocketAddress || Predicate.isString(websocketAddress)) {
     websocketServer.close();
     throw new Error("Expected Seller Office websocket address.");
   }
@@ -3463,7 +3520,7 @@ const startFakeSellerBrowser = async (
   await waitForHttpServer(httpServer);
   const httpAddress = httpServer.address();
 
-  if (!httpAddress || typeof httpAddress === "string") {
+  if (!httpAddress || Predicate.isString(httpAddress)) {
     httpServer.close();
     websocketServer.close();
     throw new Error("Expected Seller Office HTTP address.");

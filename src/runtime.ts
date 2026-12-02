@@ -70,7 +70,7 @@ export class TaiznSystem extends Context.Service<
         readSecret: (prompt) =>
           process.stdin.isTTY
             ? Prompt.run(Prompt.Hidden({ message: prompt })).pipe(
-                Effect.map(Option.some),
+                Effect.asSome,
                 Effect.mapError((cause) => new SecretReadInterrupted({ cause })),
                 Effect.provideContext(promptContext),
               )
@@ -80,7 +80,7 @@ export class TaiznSystem extends Context.Service<
   );
 }
 
-export const makePaths = (appDir: string): TaiznPaths => {
+const makePaths = (appDir: string): TaiznPaths => {
   const taiznDir = join(appDir, ".taizn");
   const sellerProfileDir = join(taiznDir, "seller", "chrome-profile");
 
@@ -131,7 +131,7 @@ export const requireFile = Effect.fn("requireFile")(function* (path: string, lab
 export const baseChildEnv = Effect.fn("baseChildEnv")(function* () {
   const system = yield* TaiznSystem;
   const source = yield* system.env;
-  const env: ChildEnv = { ...source };
+  const env = { ...source } satisfies ChildEnv;
 
   for (const key of Object.keys(env)) {
     if (key.startsWith("TAIZN_")) {

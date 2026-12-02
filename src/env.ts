@@ -19,22 +19,24 @@ const RawTaiznEnv = Schema.Struct({
   variant: Schema.optional(Schema.Literals(["development", "production"])),
 });
 
-export class TaiznEnv extends Schema.Class<TaiznEnv>("TaiznEnv")({
-  certPassword: Schema.optional(Schema.Redacted(Schema.String)),
-  distPassword: Schema.optional(Schema.Redacted(Schema.String)),
-  sdb: Schema.optional(Schema.String),
-  sellerBrowser: Schema.optional(Schema.String),
-  target: Schema.optional(Schema.String),
-  tizenCli: Schema.optional(Schema.String),
-  tvHost: Schema.optional(Schema.String),
-  tvInfoPort: Schema.optional(Schema.Number),
-  tvName: Schema.optional(Schema.String),
-  tvPort: Schema.optional(Schema.Number),
-  tvProtocol: Schema.optional(Schema.Literals(["ws", "wss"])),
-  tvTimeoutMs: Schema.optional(Schema.Number),
-  tvToken: Schema.optional(Schema.Redacted(Schema.String)),
-  variant: Schema.Literals(["development", "production"]),
-}) {}
+export class TaiznEnv extends Schema.Class<TaiznEnv, { readonly brand: unique symbol }>("TaiznEnv")(
+  {
+    certPassword: Schema.optional(Schema.Redacted(Schema.String)),
+    distPassword: Schema.optional(Schema.Redacted(Schema.String)),
+    sdb: Schema.optional(Schema.String),
+    sellerBrowser: Schema.optional(Schema.String),
+    target: Schema.optional(Schema.String),
+    tizenCli: Schema.optional(Schema.String),
+    tvHost: Schema.optional(Schema.String),
+    tvInfoPort: Schema.optional(Schema.Finite),
+    tvName: Schema.optional(Schema.String),
+    tvPort: Schema.optional(Schema.Finite),
+    tvProtocol: Schema.optional(Schema.Literals(["ws", "wss"])),
+    tvTimeoutMs: Schema.optional(Schema.Finite),
+    tvToken: Schema.optional(Schema.Redacted(Schema.String)),
+    variant: Schema.Literals(["development", "production"]),
+  },
+) {}
 
 export const loadEnv = Effect.fn("loadEnv")(function* () {
   const system = yield* TaiznSystem;

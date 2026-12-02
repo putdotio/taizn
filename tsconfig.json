@@ -9,7 +9,22 @@
     "skipLibCheck": true,
     "strict": true,
     "target": "esnext",
-    "types": ["node"]
+    "types": ["node"],
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "allowedUnstableApis": [
+          "@effect/platform-node",
+          "@effect/vitest",
+          "effect/cli",
+          "effect/FileSystem",
+          "effect/Path",
+          "effect/PlatformError",
+          "effect/process",
+          "effect/Terminal"
+        ]
+      }
+    ]
   },
   "include": ["src", "test", "live-test/**/*.ts"]
 }

@@ -22,6 +22,8 @@ type SetupArgs = LiveSetupOptions & {
   readonly json?: boolean;
 };
 
+type MutableSetupArgs = { -readonly [Key in keyof SetupArgs]: SetupArgs[Key] };
+
 const args = parseArgs(process.argv.slice(2));
 
 if (args.help) {
@@ -79,17 +81,7 @@ if (args.json) {
 }
 
 function parseArgs(argv: ReadonlyArray<string>): SetupArgs {
-  const parsed: {
-    beaconHost?: string;
-    from?: string;
-    help?: boolean;
-    json?: boolean;
-    profile?: string;
-    remoteKeys?: string;
-    requireRemote?: boolean;
-    target?: string;
-    tvHost?: string;
-  } = {};
+  const parsed: MutableSetupArgs = {};
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];

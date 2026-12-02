@@ -1,0 +1,6 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/taizn.ts", "live-test/*.ts", "live-test/app/build.ts"],
+  "project": ["src/**/*.ts", "test/**/*.ts", "live-test/**/*.ts"],
+  "ignoreDependencies": ["@effect/language-service"]
+}

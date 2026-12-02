@@ -5,14 +5,16 @@ import { readJsonFile, validateAgentResourceInput, writeJsonArtifact } from "./i
 import { sendSamsungTvKeys } from "./remote.js";
 import { appPath, getPaths } from "./runtime.js";
 
-class TvScriptStep extends Schema.Class<TvScriptStep>("TvScriptStep")({
-  delayMs: Schema.optional(Schema.Number),
+class TvScriptStep extends Schema.Class<TvScriptStep, { readonly brand: unique symbol }>(
+  "TvScriptStep",
+)({
+  delayMs: Schema.optional(Schema.Finite),
   key: Schema.optional(Schema.String),
   keys: Schema.optional(Schema.Array(Schema.String)),
 }) {}
 
-class TvScript extends Schema.Class<TvScript>("TvScript")({
-  delayMs: Schema.optional(Schema.Number),
+class TvScript extends Schema.Class<TvScript, { readonly brand: unique symbol }>("TvScript")({
+  delayMs: Schema.optional(Schema.Finite),
   keys: Schema.optional(Schema.Array(Schema.String)),
   steps: Schema.optional(Schema.Array(TvScriptStep)),
 }) {}
@@ -88,7 +90,7 @@ const loadTvScript = Effect.fn("loadTvScript")(function* (file: string) {
 });
 
 const resolveScriptSteps = Effect.fn("resolveScriptSteps")(function* (script: TvScript) {
-  const steps = script.steps ?? [{ delayMs: script.delayMs, keys: script.keys }];
+  const steps = script.steps ?? [TvScriptStep.make({ delayMs: script.delayMs, keys: script.keys })];
   const resolved: Array<ResolvedStep> = [];
 
   for (const step of steps) {

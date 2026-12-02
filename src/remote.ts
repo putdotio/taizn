@@ -1,4 +1,4 @@
-import { Console, Effect, FileSystem, Redacted, Schema } from "effect";
+import { Console, Effect, FileSystem, Match, Redacted, Schema } from "effect";
 import { dirname } from "node:path";
 import WebSocket from "ws";
 import type { TaiznEnv } from "./env.js";
@@ -12,7 +12,7 @@ import {
   TvRemoteTimeout,
   TvRemoteUnauthorized,
 } from "./errors.js";
-import { emitResult } from "./io.js";
+import { emitResult, parseJson } from "./io.js";
 import { getPaths } from "./runtime.js";
 
 const DEFAULT_REMOTE_NAME = "taizn";
@@ -21,32 +21,41 @@ const DEFAULT_REMOTE_PROTOCOL = "wss";
 const DEFAULT_TIMEOUT_MS = 30_000;
 const TV_INFO_PORT = 8001;
 
-class RemoteClientAttributes extends Schema.Class<RemoteClientAttributes>("RemoteClientAttributes")(
-  {
-    name: Schema.optional(Schema.String),
-    token: Schema.optional(Schema.String),
-  },
-) {}
+class RemoteClientAttributes extends Schema.Class<
+  RemoteClientAttributes,
+  { readonly brand: unique symbol }
+>("RemoteClientAttributes")({
+  name: Schema.optional(Schema.String),
+  token: Schema.optional(Schema.String),
+}) {}
 
-class RemoteClient extends Schema.Class<RemoteClient>("RemoteClient")({
+class RemoteClient extends Schema.Class<RemoteClient, { readonly brand: unique symbol }>(
+  "RemoteClient",
+)({
   attributes: Schema.optional(RemoteClientAttributes),
   deviceName: Schema.optional(Schema.String),
   id: Schema.String,
   isHost: Schema.Boolean,
 }) {}
 
-class RemoteEventData extends Schema.Class<RemoteEventData>("RemoteEventData")({
+class RemoteEventData extends Schema.Class<RemoteEventData, { readonly brand: unique symbol }>(
+  "RemoteEventData",
+)({
   clients: Schema.optional(Schema.Array(RemoteClient)),
   id: Schema.optional(Schema.String),
   token: Schema.optional(Schema.String),
 }) {}
 
-class RemoteEvent extends Schema.Class<RemoteEvent>("RemoteEvent")({
+class RemoteEvent extends Schema.Class<RemoteEvent, { readonly brand: unique symbol }>(
+  "RemoteEvent",
+)({
   data: Schema.optional(RemoteEventData),
   event: Schema.String,
 }) {}
 
-class TvInfoDevice extends Schema.Class<TvInfoDevice>("TvInfoDevice")({
+class TvInfoDevice extends Schema.Class<TvInfoDevice, { readonly brand: unique symbol }>(
+  "TvInfoDevice",
+)({
   TokenAuthSupport: Schema.optional(Schema.String),
   developerIP: Schema.optional(Schema.String),
   developerMode: Schema.optional(Schema.String),
@@ -55,7 +64,7 @@ class TvInfoDevice extends Schema.Class<TvInfoDevice>("TvInfoDevice")({
   name: Schema.optional(Schema.String),
 }) {}
 
-class TvInfo extends Schema.Class<TvInfo>("TvInfo")({
+class TvInfo extends Schema.Class<TvInfo, { readonly brand: unique symbol }>("TvInfo")({
   device: TvInfoDevice,
   isSupport: Schema.optional(Schema.String),
   name: Schema.String,
@@ -64,10 +73,12 @@ class TvInfo extends Schema.Class<TvInfo>("TvInfo")({
   uri: Schema.optional(Schema.String),
 }) {}
 
-class TvRemoteState extends Schema.Class<TvRemoteState>("TvRemoteState")({
+class TvRemoteState extends Schema.Class<TvRemoteState, { readonly brand: unique symbol }>(
+  "TvRemoteState",
+)({
   host: Schema.String,
   name: Schema.String,
-  port: Schema.Number,
+  port: Schema.Finite,
   protocol: Schema.Literals(["ws", "wss"]),
   token: Schema.String,
 }) {}
@@ -246,13 +257,6 @@ export const pairSamsungTvRemote = Effect.fn("pairSamsungTvRemote")(function* (
   if (pairOptions.showToken) {
     yield* Console.log(`TAIZN_TV_TOKEN=${token}`);
   }
-});
-
-export const sendSamsungTvKey = Effect.fn("sendSamsungTvKey")(function* (
-  env: TaiznEnv,
-  key: string,
-) {
-  yield* sendSamsungTvKeys(env, [key]);
 });
 
 export const sendSamsungTvKeys = Effect.fn("sendSamsungTvKeys")(function* (
@@ -471,11 +475,7 @@ const readRemoteState = Effect.fn("readRemoteState")(function* () {
       ),
     );
 
-  const json = yield* Effect.try({
-    try: () => JSON.parse(source),
-    catch: (cause) =>
-      new InvalidJson({ details: causeToMessage(cause), file: paths.remoteStatePath }),
-  });
+  const json = yield* parseJson(source, paths.remoteStatePath);
 
   return yield* Schema.decodeUnknownEffect(TvRemoteState)(json, { errors: "all" }).pipe(
     Effect.mapError(
@@ -761,13 +761,15 @@ const connectRemotePromise = (
     });
   });
 
+const decodeTvInfoJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
+
 export const fetchSamsungTvInfo = Effect.fn("fetchSamsungTvInfo")(function* (
   host: string,
   options?: { readonly port?: number; readonly timeoutMs?: number },
 ) {
   const url = `http://${host}:${options?.port ?? TV_INFO_PORT}/api/v2/`;
 
-  const json = yield* Effect.tryPromise({
+  const body = yield* Effect.tryPromise({
     try: async (signal) => {
       const response = await fetch(url, {
         signal: AbortSignal.any([
@@ -780,13 +782,17 @@ export const fetchSamsungTvInfo = Effect.fn("fetchSamsungTvInfo")(function* (
         throw new Error(`HTTP ${response.status}`);
       }
 
-      return await response.json();
+      return await response.text();
     },
     catch: (cause) =>
       isAbortError(cause)
         ? new TvRemoteTimeout({ target: url })
         : new TvRemoteConnectionFailed({ cause, target: url }),
   });
+
+  const json = yield* decodeTvInfoJson(body).pipe(
+    Effect.mapError((cause) => new TvRemoteConnectionFailed({ cause, target: url })),
+  );
 
   return yield* Schema.decodeUnknownEffect(TvInfo)(json, { errors: "all" }).pipe(
     Effect.mapError((error) => new TvRemoteProtocolError({ details: error.message })),
@@ -964,68 +970,44 @@ const diagnosticError = (
     | TvRemoteProtocolError
     | TvRemoteTimeout
     | TvRemoteUnauthorized,
-): DiagnosticError => {
-  if (error instanceof FileSystemFailure) {
-    return {
-      message: error.message,
-      target: error.path,
-      type: "FileSystemFailure",
-    };
-  }
-
-  if (error instanceof InvalidJson) {
-    return {
-      details: error.details,
-      file: error.file,
-      message: error.message,
-      type: "InvalidJson",
-    };
-  }
-
-  if (error instanceof MissingTvRemoteHost) {
-    return {
-      message: error.message,
-      type: "MissingTvRemoteHost",
-    };
-  }
-
-  if (error instanceof MissingTvRemoteToken) {
-    return {
-      message: error.message,
-      type: "MissingTvRemoteToken",
-    };
-  }
-
-  if (error instanceof TvRemoteConnectionFailed) {
-    return {
-      message: error.message,
-      target: error.target,
-      type: "TvRemoteConnectionFailed",
-    };
-  }
-
-  if (error instanceof TvRemoteProtocolError) {
-    return {
-      details: error.details,
-      message: error.message,
-      type: "TvRemoteProtocolError",
-    };
-  }
-
-  if (error instanceof TvRemoteTimeout) {
-    return {
-      message: error.message,
-      target: error.target,
-      type: "TvRemoteTimeout",
-    };
-  }
-
-  return {
-    message: error.message,
-    target: error.target,
-    type: "TvRemoteUnauthorized",
-  };
-};
+): DiagnosticError =>
+  Match.value(error).pipe(
+    Match.tagsExhaustive({
+      FileSystemFailure: ({ message, path }) => ({
+        message,
+        target: path,
+        type: "FileSystemFailure" as const,
+      }),
+      InvalidJson: ({ details, file, message }) => ({
+        details,
+        file,
+        message,
+        type: "InvalidJson" as const,
+      }),
+      MissingTvRemoteHost: ({ message }) => ({ message, type: "MissingTvRemoteHost" as const }),
+      MissingTvRemoteToken: ({ message }) => ({ message, type: "MissingTvRemoteToken" as const }),
+      TvRemoteConnectionFailed: ({ message, target }) => ({
+        message,
+        target,
+        type: "TvRemoteConnectionFailed" as const,
+      }),
+      TvRemoteProtocolError: ({ details, message }) => ({
+        details,
+        message,
+        type: "TvRemoteProtocolError" as const,
+      }),
+      TvRemoteTimeout: ({ message, target }) => ({
+        message,
+        target,
+        type: "TvRemoteTimeout" as const,
+      }),
+      TvRemoteUnauthorized: ({ message, target }) => ({
+        message,
+        target,
+        type: "TvRemoteUnauthorized" as const,
+      }),
+    }),
+  );
 
 const valueSource = (
   envValue: string | undefined,
