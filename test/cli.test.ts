@@ -872,6 +872,17 @@ describe("taizn cli", () => {
     assert.deepStrictEqual(call.taiznKeys, []);
     assert.include(call.args, "author-secret");
     assert.include(call.args, "dist-secret");
+
+    chmodSync(join(dir, "fake-tizen.mjs"), 0o644);
+
+    const unrunnable = await runTaiznInProcess(["profile"], dir, {
+      TAIZN_CERT_PASSWORD: "author-secret",
+      TAIZN_TIZEN_CLI: join(dir, "fake-tizen.mjs"),
+    });
+
+    assert.strictEqual(unrunnable.status, 1);
+    assert.include(unrunnable.stderr, "PermissionDenied");
+    assert.notInclude(unrunnable.stderr, "author-secret");
   });
 
   it("redacts Tizen password command arguments", async () => {

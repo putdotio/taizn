@@ -1,4 +1,4 @@
-import { Console, DateTime, Effect, FileSystem, Redacted } from "effect";
+import { Console, DateTime, Effect, FileSystem } from "effect";
 import { dirname, join } from "node:path";
 import type { TaiznContext } from "./context.js";
 import type { TizenConfig, TizenVariant } from "./config.js";
@@ -173,11 +173,11 @@ export const createProfile = Effect.fn("createProfile")(function* (
       "-a",
       certificates.author,
       "-p",
-      Redacted.value(password),
+      password,
       "-d",
       certificates.distributor,
       "-dp",
-      Redacted.value(distributorPassword),
+      distributorPassword,
     ],
     { env: yield* baseChildEnv() },
   );

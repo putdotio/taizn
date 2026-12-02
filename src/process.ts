@@ -1,4 +1,4 @@
-import { Context, Effect, Fiber, Option, Ref, Stream } from "effect";
+import { Context, Effect, Fiber, Option, Predicate, Redacted, Ref, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { CommandFailed, CommandTimeout } from "./errors.js";
 import { baseChildEnv, getPaths, withTizenPath } from "./runtime.js";
@@ -15,11 +15,18 @@ export type RunOptions = {
   readonly env?: ChildEnv;
 };
 
-export const redactCommandArgs = (args: ReadonlyArray<string>) => {
+export type CommandArg = string | Redacted.Redacted<string>;
+
+export const redactCommandArgs = (args: ReadonlyArray<CommandArg>) => {
   const sensitiveValueFlags = new Set(["-p", "-dp"]);
 
   return args.map((arg, index) => {
-    if (index > 0 && sensitiveValueFlags.has(args[index - 1] ?? "")) {
+    const previous = args[index - 1];
+
+    if (
+      Redacted.isRedacted(arg) ||
+      (index > 0 && Predicate.isString(previous) && sensitiveValueFlags.has(previous))
+    ) {
       return "[redacted]";
     }
 
@@ -29,7 +36,7 @@ export const redactCommandArgs = (args: ReadonlyArray<string>) => {
 
 const commandFailed = (
   command: string,
-  args: ReadonlyArray<string>,
+  args: ReadonlyArray<CommandArg>,
   failure: { readonly cause?: unknown; readonly stderr?: string } = {},
 ) =>
   new CommandFailed({
@@ -39,7 +46,7 @@ const commandFailed = (
     ...(failure.stderr ? { stderr: failure.stderr } : {}),
   });
 
-const commandTimeout = (command: string, args: ReadonlyArray<string>, timeoutMs: number) =>
+const commandTimeout = (command: string, args: ReadonlyArray<CommandArg>, timeoutMs: number) =>
   new CommandTimeout({ args: redactCommandArgs(args), command, timeoutMs });
 
 const childEnv = Effect.fnUntraced(function* (env: ChildEnv | undefined) {
@@ -48,7 +55,7 @@ const childEnv = Effect.fnUntraced(function* (env: ChildEnv | undefined) {
 
 export const run = Effect.fn("run")(function* (
   command: string,
-  args: ReadonlyArray<string>,
+  args: ReadonlyArray<CommandArg>,
   options: RunOptions,
 ) {
   const paths = yield* getPaths();
@@ -101,7 +108,7 @@ export const run = Effect.fn("run")(function* (
 
 export const capture = Effect.fn("capture")(function* (
   command: string,
-  args: ReadonlyArray<string>,
+  args: ReadonlyArray<CommandArg>,
 ) {
   const timeoutMs = yield* CommandTimeoutMs;
   const paths = yield* getPaths();
@@ -145,7 +152,7 @@ export const capture = Effect.fn("capture")(function* (
 
 export const captureForDuration = Effect.fn("captureForDuration")(function* (
   command: string,
-  args: ReadonlyArray<string>,
+  args: ReadonlyArray<CommandArg>,
   durationMs: number,
 ) {
   const paths = yield* getPaths();
@@ -179,6 +186,9 @@ export const captureForDuration = Effect.fn("captureForDuration")(function* (
       const status = yield* process.exitStatus.pipe(Effect.timeoutOption(durationMs));
 
       if (Option.isNone(status)) {
+        yield* process.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore);
+        yield* Fiber.join(stdoutFiber).pipe(Effect.ignore);
+
         return yield* Ref.get(stdout);
       }
 
