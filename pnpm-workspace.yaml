@@ -15,10 +15,6 @@ allowBuilds:
   protobufjs: false
   sharp: false
 minimumReleaseAgeExclude:
-  - "@effect/platform-node@4.2.0"
-  - "@effect/platform-node-shared@4.2.0"
-  - "@effect/vitest@4.2.0"
-  - "effect@4.2.0"
   - "@putdotio/*"
   - "@uinaf/*"
 catalog:
