@@ -187,6 +187,11 @@ A blank value counts as unset. `TAIZN_DIST_PASSWORD` falls back to
 `TAIZN_CERT_PASSWORD`, and `TAIZN_TV_TOKEN` to the paired token. Child
 processes never see `TAIZN_*`.
 
+`taizn profile` passes both passwords to `tizen security-profiles add` as
+arguments, the only way that CLI accepts them. While it runs, other users on
+the machine can read them in the process list. Run it on a single-user machine
+or CI runner.
+
 [Samsung TV Remote](./docs/tv-remote.md) covers pairing and the other
 `TAIZN_TV_*` settings. [Seller Office](./docs/seller-office.md) covers the
 read-only Seller Office workflow.
