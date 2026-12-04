@@ -196,13 +196,6 @@ or CI runner.
 `TAIZN_TV_*` settings. [Seller Office](./docs/seller-office.md) covers the
 read-only Seller Office workflow.
 
-## Boundaries
-
-`taizn` owns platform mechanics: Tizen CLI, `sdb`, widget archives, local
-submission preparation, Samsung remote keys, target inventory, logs,
-hosted-asset probes, and proof artifacts. Its Seller Office commands read a
-human-owned local browser session.
-
 ## Docs
 
 - [Contributing](./CONTRIBUTING.md)

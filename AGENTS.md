@@ -35,12 +35,9 @@ consumer apps. Keep it a tool that shells out to the Tizen CLI.
   content IDs, account data, credentials, journeys, or product assertions.
 - The only put.io names here are ownership metadata: `@putdotio/taizn`,
   release-bot wiring, copyright, and security contacts.
-- Samples use neutral data such as `Example.app`, `Fixture.app`, and public
-  third-party asset URLs.
-- Consumer repos own `LIVE_TEST_FETCH_URLS`, launch and proof targets, product
-  smoke flows, store-submission metadata, and product-specific checks.
-- `tv script` JSON encodes key sequences and delays only.
-- `sdk` keeps machine-specific paths and secret-store integrations out.
+- Samples stay neutral; consumer repos own targets, smoke flows, and store
+  metadata. `tv script` JSON encodes key sequences and delays only, and `sdk`
+  keeps machine-specific paths and secret-store integrations out.
 
 ## Patterns
 
@@ -53,7 +50,6 @@ consumer apps. Keep it a tool that shells out to the Tizen CLI.
 - `process.cwd()` is the consumer app root.
 - `.taizn/` stays consumer-local; it can hold env, certs, generated widgets,
   paired remote tokens, and device state.
-- Extend with small helpers.
 - New agent-facing commands take `--json`, `--fields`, and, when proof is
   useful, `--artifact`. Mutating platform commands take `--dry-run` unless a
   dry run would mislead; say what a dry run validates when it is not proof.
@@ -62,9 +58,6 @@ consumer apps. Keep it a tool that shells out to the Tizen CLI.
 
 The installed version's guide is `node_modules/effect/AGENTS.md`. Read it for
 the APIs the change touches; search `node_modules/effect/src` for the rest.
-
-Effect setup and guide routing: `effect-ts` skill. Keep the pinned `effect`
-version; skip its `@latest` install step.
 
 ## When Contracts Change
 
