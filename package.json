@@ -76,7 +76,7 @@
     "@effect/vitest": "4.2.0",
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
-    "@uinaf/agent-plugin-stuff": "2.1.0",
+    "@uinaf/agent-plugin-stuff": "2.3.0",
     "@uinaf/oxlint-config": "1.0.5",
     "@vitest/coverage-v8": "catalog:",
     "knip": "6.51.0",
