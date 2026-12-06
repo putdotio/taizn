@@ -79,7 +79,7 @@
     "@uinaf/agent-plugin-stuff": "2.3.0",
     "@uinaf/oxlint-config": "1.0.5",
     "@vitest/coverage-v8": "catalog:",
-    "knip": "6.51.0",
+    "knip": "6.51.1",
     "typescript": "^7.0.2",
     "vite": "catalog:",
     "vite-plus": "catalog:",
