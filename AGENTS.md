@@ -5,6 +5,7 @@ consumer apps. Keep it a tool that shells out to the Tizen CLI.
 
 ## Start Here
 
+- Architecture and boundaries: [docs/architecture.md](docs/architecture.md)
 - Consumer config, env, and command contracts: [README.md](README.md)
 - Release settings outside the repo: [CONTRIBUTING.md](CONTRIBUTING.md#release)
 - Seller Office session safety: [docs/seller-office.md](docs/seller-office.md)

@@ -198,6 +198,7 @@ read-only Seller Office workflow.
 
 ## Docs
 
+- [Architecture](./docs/architecture.md)
 - [Contributing](./CONTRIBUTING.md)
 - [Agent guide](./AGENTS.md) and [Taizn skill](./skills/taizn/SKILL.md)
 - [Security](https://github.com/putdotio/.github/blob/main/SECURITY.md)
