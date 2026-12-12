@@ -66,14 +66,14 @@
     "verify": "knip && effect-tsgo vp check . && tsc --noEmit && vp pack src/taizn.ts && node dist/taizn.mjs --version && node dist/taizn.mjs --help >/dev/null && vp test run --coverage && skillcheck lint && npm pack --dry-run"
   },
   "dependencies": {
-    "@effect/platform-node": "4.2.0",
-    "effect": "4.2.0",
+    "@effect/platform-node": "4.2.1",
+    "effect": "4.2.1",
     "saxes": "^6.0.0",
     "ws": "^8.21.0"
   },
   "devDependencies": {
     "@effect/tsgo": "0.74.1",
-    "@effect/vitest": "4.2.0",
+    "@effect/vitest": "4.2.1",
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
     "@uinaf/agent-plugin-stuff": "2.3.0",
