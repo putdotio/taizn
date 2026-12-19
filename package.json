@@ -79,7 +79,7 @@
     "@uinaf/agent-plugin-stuff": "3.1.0",
     "@uinaf/oxlint-config": "1.0.5",
     "@vitest/coverage-v8": "catalog:",
-    "knip": "6.56.0",
+    "knip": "6.56.2",
     "typescript": "^7.0.2",
     "vite": "catalog:",
     "vite-plus": "catalog:",
@@ -88,5 +88,5 @@
   "engines": {
     "node": ">=24.19.0"
   },
-  "packageManager": "pnpm@12.29.0"
+  "packageManager": "pnpm@12.30.1"
 }
