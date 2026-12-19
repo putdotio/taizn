@@ -72,12 +72,12 @@
     "ws": "^8.21.0"
   },
   "devDependencies": {
-    "@effect/tsgo": "0.74.1",
+    "@effect/tsgo": "0.78.0",
     "@effect/vitest": "4.2.1",
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
     "@uinaf/agent-plugin-stuff": "2.3.1",
-    "@uinaf/oxlint-config": "1.0.5",
+    "@uinaf/oxlint-config": "1.0.6",
     "@vitest/coverage-v8": "catalog:",
     "knip": "6.56.0",
     "typescript": "^7.0.2",
