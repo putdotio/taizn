@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
 import { runTaiznInProcess, tempDir } from "./cli.js";
@@ -159,13 +159,15 @@ export const waitForFile = async (path: string) => {
   const deadline = Date.now() + 2000;
 
   while (Date.now() < deadline) {
-    try {
-      return readFileSync(path, "utf8");
-    } catch {
-      await new Promise((resolve) => {
-        setTimeout(resolve, 10);
-      });
+    const content = existsSync(path) ? readFileSync(path, "utf8") : "";
+
+    if (content !== "") {
+      return content;
     }
+
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
   }
 
   throw new Error(`Timed out waiting for ${path}`);
