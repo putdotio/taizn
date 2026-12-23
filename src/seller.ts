@@ -3,6 +3,7 @@ import type { ChildProcess } from "node:child_process";
 import { isAbsolute } from "node:path";
 import {
   Console,
+  Context,
   Effect,
   Exit,
   FileSystem,
@@ -28,7 +29,10 @@ import { baseChildEnv, getPaths, TaiznSystem } from "./runtime.js";
 
 const SELLER_APPLICATIONS_URL = "https://seller.samsungapps.com/tv/tizen-application";
 const SELLER_LOGIN_URL = "https://seller.samsungapps.com/tv/";
-const SELLER_TIMEOUT_MS = 10_000;
+
+export const SellerTimeoutMs = Context.Reference<number>("taizn/SellerTimeoutMs", {
+  defaultValue: () => 10_000,
+});
 
 class SellerApplication extends Schema.Class<SellerApplication, { readonly brand: unique symbol }>(
   "SellerApplication",
@@ -521,11 +525,13 @@ const sellerApplicationsFromExtraction = (
 };
 
 const findBrowserPage = Effect.fn("findBrowserPage")(function* (target: string) {
+  const timeoutMs = yield* SellerTimeoutMs;
+
   const connectionFailed = (cause: unknown) =>
     SellerBrowserConnectionFailed.make({ cause, target });
 
   const response = yield* Effect.tryPromise({
-    try: () => fetch(`${target}/json/list`, { signal: AbortSignal.timeout(SELLER_TIMEOUT_MS) }),
+    try: () => fetch(`${target}/json/list`, { signal: AbortSignal.timeout(timeoutMs) }),
     catch: connectionFailed,
   });
 
@@ -565,6 +571,8 @@ const decodeCdpTargets = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(
 const decodeCdpMessage = Schema.decodeUnknownResult(Schema.fromJsonString(CdpMessage));
 
 const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
+  const timeoutMs = yield* SellerTimeoutMs;
+
   const connectionFailed = (cause: unknown) =>
     SellerBrowserConnectionFailed.make({ cause, target });
 
@@ -572,7 +580,7 @@ const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
 
   const socket = yield* Effect.acquireRelease(
     Effect.try({
-      try: () => new WebSocket(url, { handshakeTimeout: SELLER_TIMEOUT_MS }),
+      try: () => new WebSocket(url, { handshakeTimeout: timeoutMs }),
       catch: connectionFailed,
     }).pipe(
       Effect.flatMap((socket) =>
@@ -676,12 +684,12 @@ const openCdp = Effect.fn("openCdp")(function* (url: string, target: string) {
         },
       ).pipe(
         Effect.timeoutOrElse({
-          duration: SELLER_TIMEOUT_MS,
+          duration: timeoutMs,
           orElse: () =>
             Effect.fail(
               SellerPortalProtocolError.make({
                 cause: new Error(`DevTools request ${id} did not receive a response`),
-                details: `${method} request ${id} timed out after ${SELLER_TIMEOUT_MS}ms`,
+                details: `${method} request ${id} timed out after ${timeoutMs}ms`,
               }),
             ),
         }),

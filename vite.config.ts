@@ -33,6 +33,7 @@ export default defineConfig({
   },
   test: {
     coverage: {
+      exclude: ["test/support/**"],
       thresholds: {
         branches: 59,
         functions: 68,
