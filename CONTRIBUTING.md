@@ -31,11 +31,3 @@ pnpm exec vp run verify
 
 `live:test:*` scripts in [`package.json`](./package.json) need a local Tizen
 toolchain and TV.
-
-## Release
-
-Merging a releasable commit to `main` publishes to npm
-([`.releaserc.json`](https://github.com/putdotio/taizn/blob/main/.releaserc.json)).
-npm Trusted Publishing trusts `putdotio/taizn`,
-[`ci.yml`](https://github.com/putdotio/taizn/blob/main/.github/workflows/ci.yml),
-and Environment `release`; renaming any of them breaks publishing.
