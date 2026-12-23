@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
+import type { Duplex } from "node:stream";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -27,6 +28,7 @@ import { runTaiznCli } from "../src/main.js";
 import { fetchSamsungTvInfo, sendSamsungTvKeys } from "../src/remote.js";
 import { captureForDuration, CommandTimeoutMs, redactCommandArgs } from "../src/process.js";
 import { appBuildEnv, needsRosetta, TaiznSystem } from "../src/runtime.js";
+import { SellerTimeoutMs } from "../src/seller.js";
 
 const cliPath = resolve("dist/taizn.mjs");
 
@@ -58,13 +60,23 @@ const spawnTaizn = (args: Array<string>, cwd = process.cwd(), env: NodeJS.Proces
     },
   });
 
+type TaiznHostOptions = {
+  readonly canRunX86_64?: boolean;
+  readonly commandTimeoutMs?: number;
+  readonly platform?: NodeJS.Platform;
+  readonly sellerTimeoutMs?: number;
+};
+
 const runTaiznInProcess = async (
   args: Array<string>,
   cwd = process.cwd(),
   env: NodeJS.ProcessEnv = {},
-  commandTimeoutMs = 30_000,
-  canRunX86_64 = true,
-  platform: NodeJS.Platform = process.platform,
+  {
+    canRunX86_64 = true,
+    commandTimeoutMs = 30_000,
+    platform = process.platform,
+    sellerTimeoutMs = 10_000,
+  }: TaiznHostOptions = {},
 ): Promise<{ readonly status: number; readonly stderr: string; readonly stdout: string }> => {
   const stdout: Array<string> = [];
   const stderr: Array<string> = [];
@@ -82,6 +94,7 @@ const runTaiznInProcess = async (
   const status = await Effect.runPromise(
     runTaiznCli(args).pipe(
       Effect.provideService(CommandTimeoutMs, commandTimeoutMs),
+      Effect.provideService(SellerTimeoutMs, sellerTimeoutMs),
       Effect.provideService(Console.Console, makeCapturedConsole(stdout, stderr)),
       Effect.provide(Layer.mergeAll(NodeServices.layer, system)),
     ),
@@ -209,9 +222,7 @@ describe("taizn cli", () => {
       ["seller", "login", "--dry-run", "--json"],
       dir,
       { TAIZN_SELLER_BROWSER: undefined },
-      30_000,
-      true,
-      "win32",
+      { platform: "win32" },
     );
 
     assert.strictEqual(result.status, 0);
@@ -392,13 +403,18 @@ describe("taizn cli", () => {
     const fixture = await startFakeSellerBrowser(dir, { state: "ready" }, ["Page.navigate"]);
 
     try {
-      const result = await runTaiznInProcess(["seller", "apps", "list", "--json"], dir);
+      const result = await runTaiznInProcess(
+        ["seller", "apps", "list", "--json"],
+        dir,
+        {},
+        { sellerTimeoutMs: 500 },
+      );
 
       assert.strictEqual(result.status, 1);
       assert.deepStrictEqual(JSON.parse(result.stderr), {
         error: {
           message:
-            "Seller Office browser protocol failed: Page.navigate request 1 timed out after 10000ms",
+            "Seller Office browser protocol failed: Page.navigate request 1 timed out after 500ms",
           type: "SellerPortalProtocolError",
         },
         ok: false,
@@ -407,7 +423,73 @@ describe("taizn cli", () => {
     } finally {
       fixture.close();
     }
-  }, 15_000);
+  });
+
+  for (const stalled of ["page list", "websocket handshake"]) {
+    it(`reports a stalled DevTools ${stalled} as a browser connection failure`, async () => {
+      const dir = tempDir("taizn-seller-stalled-devtools-");
+      const received: Array<string> = [];
+      let handshakeSocket: Duplex | undefined;
+
+      const server = createServer((request, response) => {
+        received.push("page list");
+
+        if (stalled !== "page list") {
+          response.end(
+            JSON.stringify([
+              {
+                id: "fixture-page",
+                type: "page",
+                url: "about:blank",
+                webSocketDebuggerUrl: `ws://${request.headers.host}`,
+              },
+            ]),
+          );
+        }
+      });
+
+      server.on("upgrade", (_request, socket) => {
+        received.push("websocket handshake");
+        handshakeSocket = socket;
+      });
+
+      await waitForHttpServer(server);
+      const address = server.address();
+
+      if (!address || Predicate.isString(address)) {
+        server.close();
+        throw new Error("Expected DevTools HTTP address.");
+      }
+
+      mkdirSync(join(dir, ".taizn"), { recursive: true });
+      writeFileSync(
+        join(dir, ".taizn/seller.json"),
+        `${JSON.stringify({ port: address.port, schemaVersion: 1 })}\n`,
+      );
+
+      try {
+        const result = await runTaiznInProcess(
+          ["seller", "apps", "list", "--json"],
+          dir,
+          {},
+          { sellerTimeoutMs: 500 },
+        );
+
+        assert.strictEqual(result.status, 1);
+        assert.deepStrictEqual(JSON.parse(result.stderr), {
+          error: {
+            message: `Seller Office browser connection failed: http://127.0.0.1:${address.port}. Run \`taizn seller login\` again.`,
+            type: "SellerBrowserConnectionFailed",
+          },
+          ok: false,
+        });
+        assert.strictEqual(received.at(-1), stalled);
+      } finally {
+        handshakeSocket?.destroy();
+        server.close();
+      }
+    });
+  }
 
   it("reports missing config without a stack trace", async () => {
     const dir = tempDir("taizn-missing-config-");
@@ -462,8 +544,7 @@ describe("taizn cli", () => {
       ["check", "--json"],
       dir,
       { TAIZN_SDB: join(dir, "fake-sdb.mjs"), TAIZN_TIZEN_CLI: join(dir, "fake-tizen.mjs") },
-      30_000,
-      false,
+      { canRunX86_64: false },
     );
 
     assert.strictEqual(result.status, 0);
@@ -495,8 +576,7 @@ describe("taizn cli", () => {
       ["check", "--json"],
       dir,
       { TAIZN_SDB: sdb, TAIZN_TIZEN_CLI: join(dir, "fake-tizen.mjs") },
-      30_000,
-      false,
+      { canRunX86_64: false },
     );
 
     assert.strictEqual(result.status, 0);
@@ -513,8 +593,7 @@ describe("taizn cli", () => {
       ["check", "--json"],
       dir,
       { TAIZN_SDB: sdb, TAIZN_TIZEN_CLI: join(dir, "fake-tizen.mjs") },
-      30_000,
-      false,
+      { canRunX86_64: false },
     );
 
     assert.strictEqual(result.status, 1);
@@ -546,8 +625,7 @@ describe("taizn cli", () => {
       ["check", "--json"],
       dir,
       { TAIZN_SDB: sdb, TAIZN_TIZEN_CLI: linkedTizen },
-      30_000,
-      false,
+      { canRunX86_64: false },
     );
 
     assert.strictEqual(result.status, 1);
@@ -1728,7 +1806,7 @@ describe("taizn cli", () => {
           TAIZN_TIZEN_CLI: join(dir, "fake-tizen.mjs"),
           TAIZN_TARGET: "127.0.0.1:26101",
         },
-        500,
+        { commandTimeoutMs: 500 },
       );
 
       let pid: number | undefined;
@@ -2435,9 +2513,7 @@ describe("taizn cli", () => {
       ["sdk", "install", "--dry-run"],
       root,
       { HOME: home },
-      30_000,
-      false,
-      "linux",
+      { canRunX86_64: false, platform: "linux" },
     );
 
     assert.strictEqual(armLinux.status, 1);
@@ -2481,9 +2557,7 @@ describe("taizn cli", () => {
       ["sdk", "backup", output],
       root,
       { HOME: home },
-      30_000,
-      true,
-      "win32",
+      { platform: "win32" },
     );
 
     assert.strictEqual(windows.status, 1);

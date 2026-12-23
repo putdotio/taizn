@@ -14,6 +14,7 @@ import {
   readSellerBrowserState,
   SELLER_APPLICATIONS_EXPRESSION,
   sellerBrowserArgs,
+  SellerTimeoutMs,
   waitForDevToolsPort,
 } from "../src/seller.js";
 
@@ -285,6 +286,14 @@ describe("seller browser launch construction", () => {
     );
     assert.strictEqual(defaultSellerBrowser("linux"), "google-chrome");
   });
+});
+
+describe("SellerTimeoutMs", () => {
+  it.effect("gives Seller Office 10 seconds by default", () =>
+    Effect.gen(function* () {
+      assert.strictEqual(yield* SellerTimeoutMs, 10_000);
+    }),
+  );
 });
 
 describe("readSellerBrowserState", () => {
