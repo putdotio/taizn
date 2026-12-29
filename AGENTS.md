@@ -16,7 +16,7 @@ consumer apps. Keep it a tool that shells out to the Tizen CLI.
 
 - **Merging publishes.** A `feat`, `fix`, `perf`, revert, or breaking commit on
   `main` publishes `@putdotio/taizn` to npm
-  ([`.releaserc.json`](https://github.com/putdotio/taizn/blob/main/.releaserc.json)). A published version can never be
+  ([release job](https://github.com/putdotio/taizn/blob/main/.github/workflows/ci.yml)). A published version can never be
   reused, so the commit type is the release decision.
 - **Taking over someone's TV.** A Samsung TV on the network may be someone's
   set in use. `install`, `launch`, `prove`, and the matching live tests change
