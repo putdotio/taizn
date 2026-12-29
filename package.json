@@ -77,7 +77,7 @@
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
     "@uinaf/agent-plugin-stuff": "4.0.0",
-    "@uinaf/oxlint-config": "3.0.0",
+    "@uinaf/oxlint-config": "3.0.1",
     "@vitest/coverage-v8": "catalog:",
     "knip": "6.59.0",
     "typescript": "^7.0.2",
