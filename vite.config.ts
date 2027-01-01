@@ -27,6 +27,12 @@ export default defineConfig({
       },
     ],
   },
+  pack: {
+    entry: ["src/taizn.ts"],
+  },
+  staged: {
+    "*": "effect-tsgo vp check --fix",
+  },
   test: {
     coverage: {
       exclude: ["test/support/**"],
