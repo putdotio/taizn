@@ -74,6 +74,7 @@ export const run = Effect.fn("run")(function* (
     cwd: options.cwd ?? paths.appDir,
     forceKillAfter: options.finite ? "1 second" : undefined,
     env,
+    // SAFETY: quiet runs keep the child's output off the terminal so structured output stays parseable; stderr is kept for the failure's cause.
     stderr: options.quiet ? "pipe" : "inherit",
     stdin: "inherit",
     stdout: options.quiet ? "ignore" : "inherit",

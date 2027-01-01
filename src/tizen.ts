@@ -275,6 +275,7 @@ export const runWidget = Effect.fn("runWidget")(function* (
   const tizenPath = yield* resolveTizenCli(env);
   const target = yield* resolveRunTarget(env, sdbPath, { quiet: options.dryRun });
 
+  // SAFETY: real Samsung TVs launch web widgets by application id; package id fails.
   const runArgs = target
     ? ["run", "-p", variant.applicationId, target.flag, target.value]
     : ["run", "-p", variant.applicationId];
@@ -560,6 +561,7 @@ export const requireNativeOrRosetta = Effect.fn("requireNativeOrRosetta")(functi
     return;
   }
 
+  // SAFETY: the Tizen Studio `tizen` wrapper runs the bundled JDK at <tizen-studio>/jdk/Contents/Home on macOS, relative to tools/ide/bin.
   const realPath = yield* fs
     .realPath(path)
     .pipe(

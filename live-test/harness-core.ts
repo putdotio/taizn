@@ -61,7 +61,7 @@ export function resolveSmokeTarget(checkJson: unknown) {
     return undefined;
   }
 
-  const [target] = checkJson.targets;
+  const target: unknown = checkJson.targets[0];
 
   if (!isRecord(target) || typeof target.id !== "string") {
     return undefined;
