@@ -3,16 +3,13 @@
 ## Setup
 
 Use the Node.js version in [`.node-version`](https://github.com/putdotio/taizn/blob/main/.node-version),
-then install dependencies and the Git hooks:
+then install dependencies:
 
 ```bash
 git clone https://github.com/putdotio/taizn.git
 cd taizn
 pnpm install
-pnpm exec vp run hooks:install
 ```
-
-The pre-push hook runs the full gate.
 
 ## Run Locally
 
