@@ -11,11 +11,7 @@ export default defineConfig({
       {
         files: ["live-test/**"],
         rules: {
-          "anti-slop/no-runtime-typeof": "off",
-          "anti-slop/no-unknown-parameters": "off",
           "no-console": "off",
-          "quality/no-unknown-returns": "off",
-          "quality/no-unsafe-dictionary-type": "off",
         },
       },
       {
