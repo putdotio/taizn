@@ -63,7 +63,6 @@
     "smoke": "vp pack && node dist/taizn.mjs --version && node dist/taizn.mjs --help >/dev/null",
     "test": "vp test run",
     "test:coverage": "vp test run --coverage",
-    "typecheck": "tsc --noEmit",
     "verify": "knip && effect-tsgo vp check && vp pack && node dist/taizn.mjs --version && node dist/taizn.mjs --help >/dev/null && vp test run --coverage && skillcheck lint && npm pack --dry-run"
   },
   "dependencies": {
