@@ -2,8 +2,8 @@ packages:
   - "."
 
 overrides:
-  vite: "catalog:"
-  vitest: "catalog:"
+  vite@*: "catalog:"
+  vitest@*: "catalog:"
 
 allowBuilds:
   "@parcel/watcher": true
