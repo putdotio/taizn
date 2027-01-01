@@ -44,7 +44,6 @@
     "check": "effect-tsgo vp check .",
     "clean": "rm -rf .turbo coverage dist",
     "dev": "vp pack src/taizn.ts --watch",
-    "hooks:install": "git config core.hooksPath .git-hooks",
     "live:test": "vp pack src/taizn.ts && node live-test/run-live-test.ts",
     "live:test:doctor": "vp pack src/taizn.ts && node live-test/run-live-test.ts --doctor",
     "live:test:doctor:connect": "vp pack src/taizn.ts && node live-test/run-live-test.ts --doctor --connect",
