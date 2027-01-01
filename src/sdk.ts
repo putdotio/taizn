@@ -35,6 +35,7 @@ export type SdkRestoreOptions = {
   readonly json?: boolean;
 };
 
+// SAFETY: Tizen Studio keeps signing state under these home paths; certificate backups cover signing state only, full backups add the SDK, its data, extensions, and workspace.
 const certificateRoots = [
   "SamsungCertificate",
   ".tizen",
@@ -106,6 +107,7 @@ export const installSdk = Effect.fn("installSdk")(function* (options: SdkInstall
     return yield* new TizenStudioIncomplete({ path: studioDir });
   }
 
+  // SAFETY: Samsung's installer rejects these destinations but still exits 0.
   if (!installed && (!isInside(home, studioDir) || /[^\u0021-\u007e]/.test(studioDir))) {
     return yield* new InvalidInput({
       details: `Samsung's installer needs a path inside ${home} without spaces or non-ASCII characters. Received: ${studioDir}`,
@@ -182,6 +184,7 @@ export const installSdk = Effect.fn("installSdk")(function* (options: SdkInstall
     }
   }
 
+  // SAFETY: the package manager reuses a JDK cached here; a stale one breaks package installs.
   const jdkCache = join(home, ".package-manager/jdk");
   yield* fs
     .remove(jdkCache, { force: true, recursive: true })
@@ -225,6 +228,7 @@ export const backupSdk = Effect.fn("backupSdk")(function* (
   const home = yield* system.homeDir;
   const platform = yield* system.platform;
 
+  // SAFETY: Windows ignores POSIX modes, so the archive could not be made owner-only.
   if (platform === "win32") {
     return yield* new UnsupportedPlatform({
       operation: "taizn sdk backup",
@@ -255,6 +259,7 @@ export const backupSdk = Effect.fn("backupSdk")(function* (
       continue;
     }
 
+    // SAFETY: tar stores a symlinked root as the link itself, not the signing state behind it.
     if (kind === "SymbolicLink") {
       return yield* new InvalidInput({
         details: `${path} is a symlink; the archive would hold only the link`,
@@ -293,6 +298,7 @@ export const backupSdk = Effect.fn("backupSdk")(function* (
     }
   }
 
+  // SAFETY: restore rejects links that leave the backup roots, so refuse to write an archive it could not restore.
   yield* validateTree(home, included);
 
   const result = {
@@ -312,6 +318,7 @@ export const backupSdk = Effect.fn("backupSdk")(function* (
       return yield* new ArchiveExists({ path: output });
     }
 
+    // SAFETY: stage in a private directory beside the output, then rename into place so a failed tar never leaves a partial archive.
     yield* Effect.scoped(
       Effect.gen(function* () {
         const staging = yield* fs
@@ -359,7 +366,7 @@ export const restoreSdk = Effect.fn("restoreSdk")(function* (
     return yield* new MissingFile({ label: "SDK archive", path: archive });
   }
 
-  // SAFETY: extract into private staging and validate names, link targets and types on disk before renaming into home.
+  // SAFETY: extract into private staging and validate names, link targets and types on disk before renaming into home; real restores stage inside home so final renames stay on one filesystem.
   const roots = yield* Effect.scoped(
     Effect.gen(function* () {
       const staging = yield* fs
@@ -429,6 +436,7 @@ const isInside = (parent: string, path: string) => {
 
 type PathKind = "missing" | FileSystem.File.Type;
 
+// SAFETY: FileSystem has no lstat, so readLink detects links before stat follows them.
 const pathKind = Effect.fn("pathKind")(function* (path: string) {
   const fs = yield* FileSystem.FileSystem;
 
@@ -513,6 +521,7 @@ const resolveExisting = Effect.fn("resolveExisting")(function* (
   return parent === path ? path : join(yield* resolveExisting(parent), relative(parent, path));
 });
 
+// SAFETY: missing destinations take the whole staged subtree and existing directories merge; rename() replaces an existing file or symlink without following it, but a staged directory over an existing symlink or a file/directory clash stops the restore before anything moves.
 const planMoves = Effect.fn("planMoves")(function* (
   staging: string,
   home: string,

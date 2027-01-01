@@ -16,7 +16,6 @@ export default defineConfig({
           "no-console": "off",
           "quality/no-unknown-returns": "off",
           "quality/no-unsafe-dictionary-type": "off",
-          "typescript/no-unsafe-assignment": "off",
         },
       },
       {
