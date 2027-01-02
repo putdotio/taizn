@@ -64,8 +64,8 @@ the APIs the change touches; search `node_modules/effect/src` for the rest.
 - Command surface: update `src/describe.ts` and CLI tests; guardrail changes
   also update `skills/taizn/SKILL.md`.
 - Config, env, or output: update `README.md` and CLI tests.
-- `files` in `package.json` ships the docs and skill; they link files outside
-  the tarball by absolute GitHub URL.
+- `files` in `package.json` ships the docs, skill, and README image; links to
+  files outside the tarball use absolute GitHub URLs.
 
 ## Checks
 
