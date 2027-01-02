@@ -27,6 +27,7 @@
   },
   "files": [
     "AGENTS.md",
+    "assets",
     "CONTRIBUTING.md",
     "dist",
     "docs",
